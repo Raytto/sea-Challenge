@@ -96,6 +96,10 @@ export function linkSea(hooks){
     }
     if('world' in m&&m.status?.state){
       const recovery=!!lostAt;
+      // A queued observer has no seat and its queue status deliberately
+      // omits the watched room's epoch. Bind the stream to the public
+      // baseline, including when the second player has advanced the epoch.
+      if(m.status.state==='QUEUED')m.status.phaseEpoch=m.phaseEpoch;
       status=m.status;
       ready=true;joined=true;connecting=false;lostAt=0;attempt=0;restoreId='';
       seq=m.ack||0;serverTick=m.world?.tick||0;event=m.roomEventSeq||0;held=0;
@@ -109,6 +113,8 @@ export function linkSea(hooks){
       if(recovery)hooks.link(null);
       return;
     }
+    if(m.type==='QueueStatus'&&status?.state==='QUEUED'&&m.watchRoom===status.watchRoom)
+      m.phaseEpoch=status.phaseEpoch;
     if(m.type==='QueueStatus'||m.type==='Admitted')status=m;
     if(m.type==='PersonalResult'){
       status={...status,state:'FINISHED',result:m.result};
@@ -133,7 +139,7 @@ export function linkSea(hooks){
       if(lastHeard-lastSaved>15000&&joined)persist();
       if(typeof e.data==='string'){accept(JSON.parse(e.data));return}
       const m=readState(e.data);
-      if(!ready||m.phaseEpoch!==(status?.phaseEpoch||1)||m.tick<serverTick)return;
+      if(!ready||m.phaseEpoch!==status?.phaseEpoch||m.tick<serverTick)return;
       if(m.own&&(m.seatId!==status.seatId||m.own.lifeId!==status.lifeId))return;
       serverTick=m.tick;
       hooks.batch(m,rtt);
