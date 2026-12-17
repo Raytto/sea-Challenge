@@ -1,4 +1,5 @@
-import {renderFraction} from './frame-time.js';
+import {singleAt} from './sea-voyage.js';
+import {renderFraction,SeaBridge} from './frame-time.js';
 import {createWorld,spawn,stepWorld,animateMonsters,markSupply} from './coop-physics.js';
 
 // Same bounds as the solo verifier. A maximal change list still fits its
@@ -8,8 +9,8 @@ const MAX_TICKS=HZ*60*60,MAX_INPUTS=65536;
 const SAILS=32|64|128;
 const perMs=HZ/1000;
 
-// A one-seat handoff contains the public seed, seat and life, never an
-// already-running private simulation. This class owns no I/O or timers.
+// A one-seat launch carries only the seed and life. A later handoff also
+// carries the verified shared prefix. This class owns no I/O or timers.
 export class LocalPilot {
   constructor(m,clock) {
     if(!m.self||!m.world||(!m.status?.localTrial&&!m.status?.localSolo))
@@ -20,8 +21,11 @@ export class LocalPilot {
     this.id=m.self.seatId;
     this.maxCorrection=0;
     this.tracks=new Map();
-    this.w=createWorld(m.world.seed,this.trial,this.trial?m.world.tick:0);
-    this.s=spawn(this.w,this.id,m.self.id);
+    const prior=m.carry?singleAt(m.carry,this.id):null;
+    this.w=prior?.w||createWorld(m.world.seed,this.trial,this.trial?m.world.tick:0);
+    this.offset=this.w.tick;
+    this.s=prior?.s||spawn(this.w,this.id,m.self.id);
+    if(prior&&(this.s.id!==m.self.id||this.w.seed!==m.world.seed||this.trial))throw Error('独航接续点与座位不匹配');
     this.s.lifeId=m.self.lifeId??1;
     this.ships=[this.s];
     this.masks=new Map();
@@ -32,6 +36,20 @@ export class LocalPilot {
     this.events=[];
     this.changes=[];
     this.limit=false;
+  }
+
+  // Keep the camera and rig attached through a two-to-one transfer. Only
+  // the visible residual is eased; the private proof starts at the exact cut.
+  adopt(live,lastError,frame=live.tick) {
+    this.sea=new SeaBridge(frame,this.tick);
+    const error=this.error={};
+    for(const k of ['x','y','z','heading','roll','pitch']){
+      const d=live[k]+(lastError?.[k]||0)-this.s[k];
+      error[k]=k==='heading'?Math.atan2(Math.sin(d),Math.cos(d)):d;
+    }
+    this.maxCorrection=Math.hypot(error.x,error.z);
+    Object.assign(live,this.s);
+    this.s=this.ships[0]=live;
   }
 
   get tick(){return this.s.tick;}
@@ -57,7 +75,7 @@ export class LocalPilot {
       if(this.tick>=MAX_TICKS||(mask!==previous&&this.changes.length>=MAX_INPUTS)) {
         this.limit=true;
         this.events.push({type:'SoloLimit',tick:this.tick});
-      } else if(mask!==previous) this.changes.push([this.tick,mask]);
+      } else if(mask!==previous) this.changes.push([this.tick-this.offset,mask]);
     }
     this.masks.set(this.id,mask);
     const events=stepWorld(this.w,this.ships,this.masks);
@@ -67,12 +85,12 @@ export class LocalPilot {
   // Replay the applied (post edge-detector) masks from a tab checkpoint.
   // Work in small batches so a long run doesn't block loading or need I/O.
   async restore({ticks,inputs},nextFrame) {
-    if(this.trial||this.tick||!Number.isSafeInteger(ticks)||ticks<1||ticks>MAX_TICKS||
+    if(this.trial||this.tick!==this.offset||!Number.isSafeInteger(ticks)||ticks<=this.offset||ticks>MAX_TICKS||
        !Array.isArray(inputs)||inputs.length>MAX_INPUTS||inputs[0]?.[0]!==0)
       throw Error('存档已损坏');
     let i=0,mask=0;
     while(this.tick<ticks&&!this.s.dead){
-      if(inputs[i]?.[0]===this.tick){
+      if(inputs[i]?.[0]===this.tick-this.offset){
         mask=inputs[i++][1];
         if(!Number.isInteger(mask)||mask<0||mask>(this.s.rig?255:31))throw Error('存档已损坏');
       }
@@ -97,12 +115,14 @@ export class LocalPilot {
     }
     // t and at are monotonic milliseconds. dt is the foreground budget in
     // seconds. A stale RAF, a tab wake or a repeated draw buys no extra time.
+    if(this.error)for(const k in this.error)this.error[k]*=Math.exp(-Math.min(.065,dt)*8);
     const ms=Number.isFinite(dt)?Math.min(elapsed,dt*1000):elapsed;
     const due=this.fraction+Math.min(MAX_STEPS,ms*perMs);
     const steps=Math.floor(due+1e-9);
     this.fraction=Math.max(0,due-steps);
     for(let i=0;i<steps&&!this.s.dead;i++) this.#step();
     if(this.s.dead) this.fraction=0;
+    this.sea?.step(this.tick+this.fraction);
   }
 
   cargo() {
@@ -152,6 +172,10 @@ export class LocalPilot {
   // Advance the camera target and water by the unsimulated fraction of a
   // step for this draw only. Nothing the renderer samples enters the proof.
   render(frame) {
-    return renderFraction(this.s,this.fraction/HZ,frame,animateMonsters);
+    if(!this.error||this.s.dead)return renderFraction(this.s,this.fraction/HZ,frame,animateMonsters);
+    const saved={};
+    for(const k in this.error){saved[k]=this.s[k];this.s[k]+=this.error[k]}
+    try{return this.sea.draw(this.s,()=>renderFraction(this.s,this.fraction/HZ,frame,animateMonsters))}
+    finally{Object.assign(this.s,saved)}
   }
 }

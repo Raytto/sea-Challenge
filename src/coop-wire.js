@@ -23,19 +23,13 @@ export function readInput(bytes) {
     seq:d.getUint32(8,true),tick:d.getUint32(12,true),seen:d.getUint32(16,true),event:d.getUint32(20,true)};
 }
 
-export function writeBoat(d,p,seat) {
-  const s=seat.sim,c=s.cabin;
-  d.setUint8(p,seat.seatId);d.setUint8(p+1,playable.indexOf(s.id));
-  d.setInt32(p+2,Math.round(s.x*100),true);d.setInt32(p+6,Math.round(s.z*100),true);
-  d.setInt16(p+10,q(s.vx,100),true);d.setInt16(p+12,q(s.vz,100),true);
-  d.setUint16(p+14,Math.round(s.heading*turn),true);d.setInt16(p+16,q(s.yawRate,1000),true);
-  d.setInt8(p+18,q(s.pitch,80,127));d.setInt8(p+19,q(s.roll,40,127));
-  d.setUint8(p+20,hp(s.health));d.setUint8(p+21,hp(s.flood));
+// Same flags as the compact legacy wire representation. Directly
+// expose full precision locally when there is no wire quantization.
+export function appearance(s){
+  const c=s.cabin;
   let damage=0,rig=0;
-  for(let k=0;k<6;k++) {
-    const n=s.parts[PARTS[k]];
-    if(n<=0)damage|=1<<k;
-    d.setUint8(p+22+k,hp(n));
+  for(let k=0;k<6;k++){
+    if(s.parts[PARTS[k]]<=0)damage|=1<<k;
     if(c&&!c[fittings[k]])rig|=1<<k;
   }
   if(s.rig)for(let k=0;k<3;k++){
@@ -46,6 +40,20 @@ export function writeBoat(d,p,seat) {
   if(c&&c.glassSide&&!c.glass)damage|=c.glassSide<0?64:128;
   const board=isRider(s.id);
   if((board||s.id==='kayak')&&s.stroke>=0)rig=(s.strokeSide>0?128:0)|Math.max(1,q(s.stroke,127,127));
+  return {damageFlags:damage,rigOrPaddle:rig};
+}
+
+export function writeBoat(d,p,seat) {
+  const s=seat.sim;
+  d.setUint8(p,seat.seatId);d.setUint8(p+1,playable.indexOf(s.id));
+  d.setInt32(p+2,Math.round(s.x*100),true);d.setInt32(p+6,Math.round(s.z*100),true);
+  d.setInt16(p+10,q(s.vx,100),true);d.setInt16(p+12,q(s.vz,100),true);
+  d.setUint16(p+14,Math.round(s.heading*turn),true);d.setInt16(p+16,q(s.yawRate,1000),true);
+  d.setInt8(p+18,q(s.pitch,80,127));d.setInt8(p+19,q(s.roll,40,127));
+  d.setUint8(p+20,hp(s.health));d.setUint8(p+21,hp(s.flood));
+  let {damageFlags:damage,rigOrPaddle:rig}=appearance(s);
+  for(let k=0;k<6;k++)d.setUint8(p+22+k,hp(s.parts[PARTS[k]]));
+  const board=isRider(s.id);
   // Boards have no throttle. Use its byte for stance and grip/balance, and
   // the high flag nibble for lean. Keep every remote record at 32 bytes.
   if(board)d.setUint8(p+28,(q(s.stance,15,15)<<4)|q(s.balance,15,15));
@@ -204,4 +212,82 @@ export function readState(bytes) {
   return {type,seatId,tick:d.getUint32(8,true),phaseEpoch:d.getUint32(4,true),
     seq:d.getUint32(12,true),alive:d.getUint8(31),dead:d.getUint8(30)===1,
     own:seatId?readOwn(d,32+count*32):null,boats};
+}
+
+// Ordinary sealed cuts need only a clock and sparse helm edges. Membership,
+// marks and long catch-ups use the unambiguous reliable JSON control path.
+const CUT=0xa2;
+export function packCut(m,phaseEpoch){
+  const {t,n,d}=m;
+  if(d.length>255||phaseEpoch>65535||d.some(r=>r[2]<0||r.length!==4||r[0]<t-255))return null;
+  const view=new DataView(new ArrayBuffer(11+7*d.length));
+  view.setUint8(0,CUT);view.setUint16(1,phaseEpoch,true);
+  view.setUint32(3,n,true);view.setUint32(7,t,true);
+  let pos=11;
+  for(const [at,seat,mask,seq] of d){
+    view.setUint8(pos,t-at);view.setUint8(pos+1,seat);view.setUint8(pos+2,mask);
+    view.setUint32(pos+3,seq,true);pos+=7;
+  }
+  return new Uint8Array(view.buffer);
+}
+export function unpackCut(bytes){
+  const v=view(bytes);
+  if(v.byteLength<11||v.getUint8(0)!==CUT||(v.byteLength-11)%7||v.byteLength>1796)return null;
+  const t=v.getUint32(7,true),d=[];
+  for(let p=11;p<v.byteLength;p+=7)d.push([t-v.getUint8(p),v.getUint8(p+1),v.getUint8(p+2),v.getUint32(p+3,true)]);
+  return {type:'Cut',phaseEpoch:v.getUint16(1,true),n:v.getUint32(3,true),t,d};
+}
+
+// Ephemeral telemetry on an authenticated WS. The handshake identifies
+// the session. A phase tag prevents the last trial packet from entering
+// the scored voyage. Never use these fields as inputs to physics or rank.
+const METRICS=0xa3, SAMPLE=0xa4;
+const uint=(n,max=4294967295)=>Number.isInteger(n)&&n>=0&&n<=max;
+export function packSea(m,phase){
+  if(m?.type!=='Sea'||!uint(phase,65535))return null;
+  let d;
+  if(m.k==='stats'){
+    const [x,z,vx,vz,rtt,loss,up,load,opt,links]=m.v;
+    if(!uint(Math.abs(x),100000)||!uint(Math.abs(z),100000)||!uint(Math.abs(vx),125)||!uint(Math.abs(vz),125)||
+      !uint(rtt,5000)||!uint(up,1e6)||!uint(opt,1)||!(loss>=0&&loss<=1&&load>=0&&load<=1)||links.length>5)return null;
+    d=new DataView(new ArrayBuffer(22+links.length*4));
+    d.setUint8(0,METRICS);
+    d.setInt32(3,x,true);d.setInt32(7,z,true);d.setInt8(11,vx);d.setInt8(12,vz);
+    d.setUint16(13,rtt,true);d.setUint8(15,Math.round(100*loss));d.setUint32(16,up,true);
+    d.setUint8(20,Math.round(100*load));d.setUint8(21,opt);
+    let i=22;
+    for(const [peer,ms,lost] of links){
+      if(!uint(peer,30)||!uint(ms,5000)||!(lost>=0&&lost<=1))return null;
+      d.setUint8(i,peer);d.setUint16(i+1,ms,true);d.setUint8(i+3,Math.round(100*lost));i+=4;
+    }
+  }else if(m.k==='relay'){
+    const [epoch,route,to,n,p]=m.v;
+    if(!uint(epoch)||!uint(route)||!uint(to,30)||!uint(n)||p.length!==10||
+       p.some((x,i)=>!uint(Math.abs(x),i<3?99999999:32767)))return null;
+    d=new DataView(new ArrayBuffer(42));
+    d.setUint8(0,SAMPLE);d.setUint32(3,epoch,true);d.setUint32(7,route,true);
+    d.setUint8(11,to);d.setUint32(12,n,true);
+    for(let i=0;i<3;i++)d.setInt32(16+i*4,p[i],true);
+    for(let i=3;i<10;i++)d.setInt16(22+i*2,p[i],true);
+  }else return null;
+  d.setUint16(1,phase,true);
+  return new Uint8Array(d.buffer);
+}
+export function unpackSea(bytes,phase,id){
+  const d=view(bytes),size=d.byteLength;
+  if(!id||size<22||size>42||d.getUint16(1,true)!==phase)return null;
+  const code=d.getUint8(0),type='Sea';
+  if(code===METRICS&&(size-22)%4===0){
+    const links=[];
+    for(let i=22;i<size;i+=4)links.push([d.getUint8(i),d.getUint16(i+1,true),d.getUint8(i+3)/100]);
+    return {type,id,k:'stats',v:[d.getInt32(3,true),d.getInt32(7,true),d.getInt8(11),d.getInt8(12),
+      d.getUint16(13,true),d.getUint8(15)/100,d.getUint32(16,true),d.getUint8(20)/100,d.getUint8(21),links]};
+  }
+  if(code===SAMPLE&&size===42){
+    const p=[];
+    for(let i=0;i<3;i++)p.push(d.getInt32(16+i*4,true));
+    for(let i=3;i<10;i++)p.push(d.getInt16(22+i*2,true));
+    return {type,id,k:'relay',v:[d.getUint32(3,true),d.getUint32(7,true),d.getUint8(11),d.getUint32(12,true),p]};
+  }
+  return null;
 }

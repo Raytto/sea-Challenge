@@ -1,4 +1,5 @@
-import {VERSION,inputBytes,readState} from './coop-wire.js';
+import {rebuild} from './sea-voyage.js';
+import {VERSION,inputBytes,unpackCut,readState,packSea,unpackSea} from './coop-wire.js';
 
 const key='sea-voyage-v1',base='/coop/v1/';
 const fail=(code,message)=>Object.assign(Error(message),{code});
@@ -38,7 +39,7 @@ export async function coopRequest(path,data,ticket,timeout=5300){
 export function linkSea(hooks){
   let saved,ws,retryTimer,heartbeat,watchdog,lostAt=0,lastHeard=0,nextPing=0,lastSaved=0;
   let stopping=true,restoreId='',serial=0,attempt=0,joined=false,ready=false,connecting=false;
-  let status=null,rtt=80,epoch=1,seq=0,serverTick=0,event=0,held=0;
+  let seaId,status=null,rtt=80,epoch=1,seq=0,serverTick=0,event=0,held=0;
   const clock=()=>performance.now();
   const rules=document.querySelector('meta[name="sc-cooperation"]').content;
   function persist(){
@@ -49,6 +50,7 @@ export function linkSea(hooks){
   }
   function send(m){
     if(ws?.readyState!==1||ws.bufferedAmount>64000)return false;
+    if(seaId&&m.type==='Sea'&&m.id===seaId)m=packSea(m,status?.phaseEpoch)??m;
     ws.send(typeof m==='object'&&!(m instanceof Uint8Array)?JSON.stringify(m):m);return true;
   }
   function stop(forget=true){
@@ -100,9 +102,9 @@ export function linkSea(hooks){
       // omits the watched room's epoch. Bind the stream to the public
       // baseline, including when the second player has advanced the epoch.
       if(m.status.state==='QUEUED')m.status.phaseEpoch=m.phaseEpoch;
-      status=m.status;
+      status=m.status;seaId=m.sea?.id;
       ready=true;joined=true;connecting=false;lostAt=0;attempt=0;restoreId='';
-      seq=m.ack||0;serverTick=m.world?.tick||0;event=m.roomEventSeq||0;held=0;
+      seq=m.ack||0;serverTick=m.world?.tick||0;event=m.roomEventSeq||0;held=m.sea?-1:0;
       clearTimeout(watchdog);persist();
       if(status.localSolo&&m.self){
         // A one-seat launch is a capability, not a live session. No heartbeats,
@@ -120,6 +122,11 @@ export function linkSea(hooks){
       status={...status,state:'FINISHED',result:m.result};
       saved.finished=true;persist();
     }
+    if(m.type==='Offshore'){stop(false);hooks.message(m);return}
+    if(m.type==='Cut'){
+      if(status?.phaseEpoch&&m.phaseEpoch!==status.phaseEpoch)return;
+      serverTick=Math.max(serverTick,m.t);
+    }
     if(m.type==='InputReset'){held=-1;return}
     if(m.roomId&&status?.roomId&&m.roomId!==status.roomId)return;
     if(m.phaseEpoch&&status?.phaseEpoch&&m.phaseEpoch!==status.phaseEpoch)return;
@@ -133,12 +140,48 @@ export function linkSea(hooks){
     const sock=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+base+'live');
     sock.binaryType='arraybuffer';
     sock.onopen=()=>{if(sock===ws)send({type:resume?'ResumeHello':'JoinReady',ticket:info.ticket})};
+    const queue=[];
+    let loading=false,ended=false;
+    // A final handoff may be delivered in the same task as the closing
+    // handshake. Use the close event and socket generation as the fence.
+    const active=()=>!stopping&&!ended&&sock===ws&&index===serial;
+    const pause=()=>globalThis.scheduler?.yield?.()??new Promise(ok=>setTimeout(ok,0));
+    async function drain(){
+      loading=true;
+      try{
+        while(queue.length&&active()){
+          const {data,at}=queue.shift();
+          if(typeof data!=='string'){binary(data);continue}
+          const m=JSON.parse(data);
+          if(m.sea&&m.sea.through-m.sea.from>90){
+            m.prepared=await rebuild(m.sea,active,pause,clock);
+            if(!m.prepared||!active())return;
+            if(m.status.startInMs)m.status.startInMs=Math.max(0,m.status.startInMs-(clock()-at));
+          }
+          accept(m);
+        }
+      }catch{
+        if(active())sock.close();
+      }finally{loading=false}
+    }
     sock.onmessage=e=>{
-      if(stopping||sock!==ws||serial!==index)return;
+      if(!active())return;
       lastHeard=clock();
       if(lastHeard-lastSaved>15000&&joined)persist();
-      if(typeof e.data==='string'){accept(JSON.parse(e.data));return}
-      const m=readState(e.data);
+      if(queue.length>=512){sock.close();return}
+      queue.push({data:e.data,at:lastHeard});
+      if(!loading)drain();
+    };
+    function binary(data){
+      if(new Uint8Array(data)[0]===0xa4){
+        const msg=unpackSea(data,status?.phaseEpoch,seaId);
+        if(msg&&ready)accept(msg);
+        return;
+      }
+      const cut=unpackCut(data);
+      if(cut){if(ready&&cut.phaseEpoch===status.phaseEpoch)accept(cut);return}
+      if(!hooks.batch)return terminal(fail('RULES_MISMATCH','联机版本已更新，请刷新页面'));
+      const m=readState(data);
       if(!ready||m.phaseEpoch!==status?.phaseEpoch||m.tick<serverTick)return;
       if(m.own&&(m.seatId!==status.seatId||m.own.lifeId!==status.lifeId))return;
       serverTick=m.tick;
@@ -146,6 +189,7 @@ export function linkSea(hooks){
     };
     sock.onerror=()=>{};
     sock.onclose=e=>{
+      ended=true;queue.length=0;
       if(stopping||sock!==ws||serial!==index)return;
       connecting=false;ready=false;clearTimeout(watchdog);
       if(e.code===4002)return terminal(fail('STALE_CONNECTION','已在另一页面接管本船'));
@@ -180,7 +224,7 @@ export function linkSea(hooks){
   }
   async function start(profile,previous){
     stop(false);
-    status=null;ready=false;attempt=lostAt=0;joined=!!previous;stopping=false;
+    seaId=null;status=null;ready=false;attempt=lostAt=0;joined=!!previous;stopping=false;
     epoch=previous?.epoch||1;saved=previous||{auth:nonce(),epoch};
     restoreId='';held=0;lastHeard=clock();nextPing=0;
     heartbeat=setInterval(beat,450);
@@ -203,7 +247,7 @@ export function linkSea(hooks){
   addEventListener('online',wake);
   addEventListener('pagehide',()=>{if(!stopping){persist();ws?.close()}});
   document.addEventListener('visibilitychange',wake);
-  return {start,stop,get ready(){return ready},get session(){return saved},get state(){return status},
+  return {start,stop,pipe:send,get ready(){return ready},get session(){return saved},get state(){return status},
     get serverTick(){return serverTick},get rtt(){return rtt},get lastHeard(){return lastHeard},
     baseline(){if(ready)send({type:'RequestBaseline'})},
     mark(id){if(ready&&status?.state==='RUNNING')send({type:'SupplyPing',phaseEpoch:status.phaseEpoch,lifeId:status.lifeId,id})},

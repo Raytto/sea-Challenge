@@ -18,8 +18,9 @@ const level=()=>0;
 // never feed back into the deterministic run and live only until remount.
 export function createFleet(scene) {
   let root, book, debris;
-  function mount(id) {
+  function mount(id,reuse=false) {
     if(!Object.hasOwn(builds,id)) throw new RangeError('Unknown hull '+id);
+    if(reuse&&root?.userData.shipId===id&&(!debris||debris.rearm()))return root;
     clear();
     root=new T.Group();
     root.name='vessel · '+id;

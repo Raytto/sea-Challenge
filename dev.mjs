@@ -12,7 +12,7 @@ export async function localSite({staticRoot=resolve('dist'),directory=resolve('d
   const finish=()=>{classic.close();return classic.closedDatabase};
   let app;
   try{
-    app=await createCoopServer({database:resolve(directory,'coop.sqlite'),classic:file,testing});
+    app=await createCoopServer({distributed:testing?.distributed!==false,database:resolve(directory,'coop.sqlite'),classic:file,testing});
     const [request]=app.server.listeners('request');
     app.server.removeListener('request',request);
     app.server.on('request',(req,res)=>req.url.startsWith('/coop/v1/')?request(req,res):classic.emit('request',req,res));

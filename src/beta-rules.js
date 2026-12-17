@@ -1,3 +1,4 @@
+import {fieldKey} from './tide.js';
 import {createSim,syncSea,floatHull,SHIPS,water} from './sim.js';
 import {reef,reefStep,standings,REEF,note} from './beta-reef.js';
 
@@ -18,6 +19,7 @@ export const suitcases=g=>g.seats.filter(b=>!b.off&&b.kind==='case').length;
 
 export function trial(mode,seed,count=1,seat=0){
   const s=createSim(mode==='raft'?'panel':'speed',seed,mode==='courier'?5:mode==='raft'?3.4:3.1);
+  s.tide=fieldKey(seed);
   const g={s,mode,tick:0,limit:mode==='pearls'?REEF.duration:(mode==='courier'?44:46)*60,
     said:-120,note:'',mask:0,done:false,win:false,headline:'',shake:0};
   if(mode==='courier'){

@@ -1,3 +1,4 @@
+import {directAllowed,privacy,primePeer,seaTelemetry,restrictLink} from './sea-link.js';
 import {FrameBudget,renderFraction} from './frame-time.js';
 import {createTrials} from './beta.js';
 import {createCoop} from './coop.js';
@@ -226,9 +227,15 @@ function settings(){
   const toggle=(id,label)=>'<button id="'+id+'" class="axisToggle" role="switch"><span>'+label+'</span><b></b></button>';
   dialog('look','镜头设置','<p>鼠标或触屏拖动画面。越过水线，可从水下仰望浪峰。按 R 回正，滚轮调整距离。</p>'+
     toggle('horizontal','左右反转')+toggle('vertical','上下反转')+
+    (__ONLINE__?toggle('peerChoice','同局直连与转发')+
+      '<p class="axisNote">开启后可与同局玩家交换网络地址、转发海况。仅此标签页有效。关闭时经服务器同步，物理仍在本机演算。</p>':'')+
     '<p class="axisNote">手柄右摇杆保持原方向。'+(crew?.live?'联机航程仍在继续。':'')+'</p>'+
     '<div class="twins">'+button('defaultAxes','恢复默认','flat')+button('axesDone',view==='play'?'返回菜单':'完成','action primary')+'</div>');
   const sync=()=>{
+    if(__ONLINE__){
+      el('peerChoice').setAttribute('aria-checked',String(directAllowed()));
+      el('peerChoice').querySelector('b').textContent=directAllowed()?'开':'关';
+    }
     for(const id of Object.keys(axes)){
       el(id).setAttribute('aria-checked',String(axes[id]));
       el(id).querySelector('b').textContent=axes[id]?'开':'关';
@@ -239,7 +246,8 @@ function settings(){
     if(__ONLINE__)try{sessionStorage.setItem(preferenceKey,String(+axes.horizontal)+Number(axes.vertical))}catch{}
   };
   for(const id of Object.keys(axes))el(id).onclick=()=>{axes[id]=!axes[id];save()};
-  el('defaultAxes').onclick=()=>{axes.horizontal=true;axes.vertical=false;save()};
+  if(__ONLINE__)el('peerChoice').onclick=()=>{privacy(!directAllowed());sync()};
+  el('defaultAxes').onclick=()=>{if(__ONLINE__)privacy(false);axes.horizontal=true;axes.vertical=false;save()};
   el('axesDone').onclick=view==='play'?pause:closePanel;
   sync();
 }
@@ -568,6 +576,7 @@ async function boot(){
   await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
   world=await createWorld(canvas,el('anvil').src,progress);
   progress(92,'校准航向');
+  if(__ONLINE__)primePeer();
   await new Promise(done=>setTimeout(done,Math.max(90,1670-(clock()-started))));
   progress(100,'航道就绪');
   await new Promise(done=>setTimeout(done,370));
@@ -580,7 +589,7 @@ boot().catch(error=>{
   set('percent','');visible('loadRetry');console.error(error);
 });
 if(__TEST_BUILD__)window.testSea={
-  crew:()=>crew?.info(),beta:()=>lab?.data(),betaStep:(n,m)=>lab?.step(n,m),
+  mesh:seaTelemetry,restrictLink,crew:()=>crew?.info(),beta:()=>lab?.data(),betaStep:(n,m)=>lab?.step(n,m),
   pad:()=>controller.poll(clock(),1/60,where(),!!state?.rig),
   preset:(id,seed,force=10,monster=3)=>{free=!!force;level=force||5;monsters=monster;setRun(id,seed,null)},
   freeze:(b=true)=>{window.testSea.frozen=b},

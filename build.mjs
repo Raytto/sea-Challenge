@@ -3,6 +3,7 @@ import {coopRules} from './server/coop-rules.mjs';
 import {build,transform} from 'esbuild';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {minify as packNames} from 'terser';
 import {gzipSync} from 'node:zlib';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -26,7 +27,12 @@ export async function generate(online=false,qa=false,trials=true){
   const minify=text=>transform(text,{minify:true,loader:'css',charset:'utf8'});
   const [css,hud]=await Promise.all([minify(read('src/shell.css')),
     minify(read('src/hud.css')+(online?'\n'+read('src/coop.css'):'')+(trials?'\n'+read('src/beta.css'):''))]);
-  const js=out.outputFiles[0].text.replace(/<\/script/ig,'<\\/script');
+  // Group frequently used local identifiers for a smaller gzip body.
+  // No property mangling, protocol rewrites or unsafe math transforms.
+  const bundle=out.outputFiles[0].text;
+  const {code}=online&&!qa?await packNames(bundle,{ecma:2022,compress:false,
+    mangle:{},format:{comments:'all'}}):{code:bundle};
+  const js=code.replace(/<\/script/ig,'<\\/script');
   const license='/* '+read('node_modules/three/LICENSE').trim()+' */\n';
   let skin=read('src/index.html');
   if(online){

@@ -1,6 +1,6 @@
 {
   "name": "sea-challenge",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,6 +19,7 @@
     "ws": "8.23.3"
   },
   "devDependencies": {
-    "esbuild": "0.25.12"
+    "esbuild": "0.25.12",
+    "terser": "5.44.1"
   }
 }

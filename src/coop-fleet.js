@@ -512,7 +512,14 @@ export function createCoopFleet(scene,canvas,camera,home){
     signals(s,data.tick??s.tick);
     fleet.end();present();
   }
-  return {set,clear,prepare,paint,get watch(){return watching},get active(){return !!data},
+  function prime(s){
+    // One instance primes the batched hull, swimmer, and dynamic foam
+    // shader variants behind the cover. Never join a room or show a tag.
+    fleet.begin(s,0);
+    fleet.put({ship:'surf',x:0,z:0,vx:0,vz:-5,heading:0,stance:.4,lean:0},0,true,0);
+    fleet.end();
+  }
+  return {set,clear,prepare,paint,prime,get watch(){return watching},get active(){return !!data},
     get tracked(){return shot.tracked},get basePitch(){return shot.basePitch},
     get night(){return night},get focused(){return !!focus},
     info:()=>({...fleet.info(),labels,compact,watching,focus,night,signals:marks.size})};

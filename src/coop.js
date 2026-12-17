@@ -3,8 +3,9 @@ import {sailorCard} from './sailor.js';
 import {avatar} from './coop-avatar.js';
 import {scorePanel,displayUser} from './coop-score.js';
 import {linkSea,remembered,coopRequest} from './coop-link.js';
+import {SeaPilot} from './sea-pilot.js';
 import {LocalPilot} from './coop-local.js';
-import {Pilot,Passage} from './coop-pilot.js';
+import {HelmView,Passage} from './coop-pilot.js';
 import {SHIPS} from './sim.js';
 
 const seconds=x=>[Math.floor(x/60),Math.floor(x%60)].map(n=>String(n).padStart(2,'0')).join(':');
@@ -21,14 +22,14 @@ export function createCoop(ctx){
   let readyAt=0,alive=0,total=0,expected=0,phase='',restartAt=0,lastSupply,film,death=0,stored,room;
   let delivery=null,checkpointAt=0;
   let tick0=0,result,settled=false,watching=false,flash=0;
-  const wire=linkSea({baseline,batch,message,failed,link});
+  const wire=linkSea({baseline,message,failed,link});
   const table=scorePanel({canWatch:()=>wire.ready&&!!pilot,canReview:()=>passage.ready,
     again:()=>exit(true),home:()=>exit(false),watch:startWatch,review});
   function hide(){
     for(const id of ['selfPlate','voyageBar','deckWatch','signal','harbor','crewPlayback','lostSea'])visible(id,false);
   }
   function reset(){
-    delivery=null;wire.stop();hide();table.stop();world()?.coop(null);
+    delivery=null;pilot?.shutdown?.();wire.stop();hide();table.stop();world()?.coop(null);
     passage=new Passage();status=pilot=film=stored=result=null;room=phase=scene='';roster=[];events=[];
     settled=watching=connecting=activeSea=pick=false;tick0=focus=flash=death=restartAt=0;
     entrant=null;sound.silent();clear();close();
@@ -138,18 +139,31 @@ export function createCoop(ctx){
     activeSea=true;connecting=pick=false;room=m.roomId;
     const isQueue=phase==='QUEUED',playing=phase==='RUNNING',finished=phase==='FINISHED';
     const transitioning=oldRoom!==room||oldPhase!==phase;
-    const local=!!(m.self&&(status.localTrial||status.localSolo));
+    const local=!m.sea&&!!(m.self&&(status.localTrial||status.localSolo));
     // Refresh and short reconnects must not recreate rigs, reset a camera
     // angle or throw away the wave phase in the same life.
     const sameLife=!transitioning&&previous&&oldStatus.lifeId===status.lifeId&&
       oldStatus.phaseEpoch===status.phaseEpoch&&previous.id===(m.self?.seatId||0)&&
       !finished&&!restartAt&&m.type!=='Respawn'&&scene===(isQueue?'watch':'sea');
     if(sameLife&&local&&previous.local){setRoster(m.roster);return}
-    if(sameLife&&!previous.local&&!local){
-      previous.rebase(m,clock());setRoster(m.roster);return;
+    if(sameLife&&m.sea&&previous instanceof SeaPilot){
+      previous.rebase(m,clock());setRoster(m.roster);
+      if(oldStatus.localTrial!==status.localTrial){
+        el('trialClock').querySelector('small').textContent=status.localTrial?'本地试航，队友加入后同步':'试航可互撞，出航时全船修复';
+        toast(status.localTrial?'队友离开，继续本地试航':'同伴加入，已同步海况');
+      }
+      return;
+    }
+    if(!transitioning&&m.carry&&previous instanceof SeaPilot&&scene==='sea'){
+      const s=previous.s;previous.shutdown();
+      pilot=new LocalPilot(m,clock());pilot.adopt(s,previous.error,previous.sea.frame);
+      setRoster(m.roster);checkpointAt=clock()+12000;
+      set('modeName','单人');visible('signal',false);
+      toast('已转入独航，原航程继续');return;
     }
     events=[];focus=0;death=restartAt=0;
-    pilot=local?new LocalPilot(m,clock()):new Pilot(m,clock());
+    previous?.shutdown?.();
+    pilot=local?new LocalPilot(m,clock()):m.sea?new SeaPilot(m,clock(),wire,message):new HelmView(m,clock());
     if(status.localSolo)checkpointAt=clock()+12000;
     setRoster(m.roster);
     if(!finished)passage=new Passage();
@@ -168,37 +182,35 @@ export function createCoop(ctx){
     visible('trialClock',!playing);sailor.badge('selfPlate',entrant);
     visible('helmGuide',playing);visible('journey',playing);
     set('modeName',playing?(status.localSolo?'单人':'多人'):'试航');
-    el('trialClock').querySelector('small').textContent=local?'本地试航，队友加入后同步':'试航可互撞，出航时全船修复';
+    el('trialClock').querySelector('small').textContent=status.localTrial?'本地试航，队友加入后同步':'试航可互撞，出航时全船修复';
     if(playing&&transitioning&&!recovered){
       flash=world().reduced?0:.4;
       toast(total>1?'全船修复　·　'+total+' 人出航':'单人出航　·　本地计时，结束后核验');
     }else if(oldPhase==='QUEUED')toast('已入场，现在可以驾驶');
     else if(m.type==='Respawn')toast('试航船已修复');
     else if(oldPhase==='WAITING'&&phase==='WAITING'&&oldStatus.localTrial!==status.localTrial)
-      toast(local?'队友离开，回到本地试航':'队友加入，试航船重新编队');
+      toast(status.localTrial?'队友离开，回到本地试航':'同伴加入，已同步海况');
     else if(!recovered)toast('已进入试航，出航后开始计时');
-  }
-  function batch(b,rtt){
-    if(!pilot||pilot.local)return;
-    if(phase==='RUNNING'||result)alive=b.alive;
-    pilot.batch(b,clock(),rtt);
   }
   function message(e){
     if(e.type==='QueueStatus'){updateStatus(e);return}
     if(e.type==='RosterBaseline'){setRoster(e.entries);return}
     if(e.type==='Error'){toast(e.message);return}
     if(!pilot)return;
-    if(!pilot.local)pilot.event(e);
-    if(e.type==='SoloLimit'){toast('航程已超出成绩核验上限，仍可继续驾驶');return}
-    if(e.type==='World'||e.type==='Motion')return;
-    if(e.type==='Refit'){
-      if(e.lifeId===status.lifeId){
-        pilot.refit=e;
-        for(const k of ['rig','cabin','strike','strikes','claims'])if(k in e)pilot.s[k]=e[k];
-      }return;
+    if(e.type==='Sea'||e.type==='Share'||e.type==='Cut'){pilot.accept?.(e,clock());return}
+    if(e.type==='Offshore'){
+      pilot.shutdown?.();
+      if(result){if(watching)showResult();else if(scene==='result')table.refresh()}
+      return;
     }
+    if(e.type==='NewHull'){
+      restartAt=death=0;clear();sound.reset();
+      ctx.mount(pilot.s,false);configureHud(pilot.s);toast('试航船已修复');return;
+    }
+    if(e.type==='Sunk'||e.type==='Abandoned')pilot.losses?.delete(e.seatId);
+    if(e.type==='SoloLimit'){toast('航程已超出成绩核验上限，仍可继续驾驶');return}
     if(e.type==='ResultSaved'){if(result){result.saved=true;if(settled)table.saved()}return}
-    if(e.type==='PersonalResult'){complete(e);return}
+    if(e.type==='PersonalResult'){pilot.shutdown?.();complete(e);return}
     if(e.type==='FinalStandings'){
       alive=0;
       if(result){result.rows=e.rows;if(settled)table.localTable(e.rows);if(watching)showResult()}return;
@@ -212,12 +224,6 @@ export function createCoop(ctx){
     }
     if(e.type==='RepairApplied'&&e.seatId===pilot.id){
       const s=pilot.s;
-      if(!pilot.local&&!s.claims.includes(e.id))s.claims.push(e.id);
-      if(!pilot.local&&e.part){
-        s.parts[e.part]=e.partAfter;
-        if(e.patchedUntil)s.patches[e.part]=e.patchedUntil;
-      }
-      if(!pilot.local)s.health=e.hp;
       toast(s.id==='swim'?'拾获浮木，恢复体力':e.patchedUntil?'已用浮木暂时堵住破口':'拾获浮木，已修补'+(label(s.id,e.part)||'破损处'));
     }
     if(e.type==='SupplyMarked'&&e.seatId!==pilot.id)toast('同伴标出了浮木');
@@ -465,7 +471,7 @@ export function createCoop(ctx){
         if(!activeSea)return;
         if(q.result?.valid){
           connecting=false;
-          if(q.phase==='CLOSED'||q.phase==='ABORTED'){complete({...q,result:{...q.result,saved:true}},true);return}
+          if(q.offshore||q.phase==='CLOSED'||q.phase==='ABORTED'){complete({...q,result:{...q.result,saved:true}},true);return}
         }
       }catch{}
     }
@@ -497,6 +503,6 @@ export function createCoop(ctx){
     get live(){return activeSea},get choosing(){return pick},get scene(){return scene},
     info:()=>({scene,phase,seat:pilot?.id,total,alive,watching,room,
       seaFrame:pilot?.sea?.frame,forecast:pilot?.s?.waveHeight,tick:pilot?.s?.tick,st:wire.serverTick,status:status?.state,
-      local:!!pilot?.local,trial:!!pilot?.trial,ready:wire.ready,phaseEpoch:status?.phaseEpoch,changes:pilot?.changes?.length,
+      local:!!(pilot?.local||pilot?.alone),shared:!!(pilot?.v&&!pilot.alone),ledger:pilot?.v?.tick,trial:!!pilot?.trial,ready:wire.ready,phaseEpoch:status?.phaseEpoch,changes:pilot?.changes?.length,
       count:roster.length,focus,records:passage.frames.length,correction:pilot?.maxCorrection,rtt:wire.rtt})};
 }

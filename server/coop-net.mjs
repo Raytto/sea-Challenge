@@ -1,4 +1,4 @@
-import {stateBytes,writeBoat,FULL,NEAR,WATCH} from '../src/coop-wire.js';
+import {packCut,stateBytes,writeBoat,FULL,NEAR,WATCH} from '../src/coop-wire.js';
 import {SHIPS} from '../src/sim.js';
 
 // Distances are measured between fuzzy hull envelopes. The exact sweep and
@@ -51,6 +51,16 @@ export class Replicator {
   viewers(room){
     return this.lobby.waiting===room?this.lobby.queue.filter(s=>s.connected&&s.state==='QUEUED'):[];
   }
+  broadcast(room,event,kind='cut'){
+    const message=event.type==='Cut'?
+      packCut(event,room.phaseEpoch)??JSON.stringify({...event,phaseEpoch:room.phaseEpoch}):JSON.stringify(event);
+    for(const s of this.audience(room))this.push(s,message,kind);
+    for(const s of this.viewers(room))this.push(s,message,kind);
+  }
+  rebase(room){
+    for(const s of this.audience(room))this.baseline(s,'ResumeSnapshot');
+    for(const s of this.viewers(room))this.baseline(s,'WatchBegin');
+  }
   baseline(s,tag='Baseline'){
     const status=this.lobby.status(s);
     const watch=s.state==='QUEUED',room=watch?this.lobby.waiting:s.room;
@@ -58,13 +68,27 @@ export class Replicator {
       this.push(s,{type:tag,status,world:null,roster:[],self:null},'baseline');
       this.observers.set(s,null);return;
     }
+    if(room.lane){
+      this.observers.set(s,room);
+      const lane=room.lane;
+      if(lane.barrier)return;
+      const mine=!watch&&s.seat&&!s.seat.result?s.seat:null;
+      const peer=mine&&lane.hub.peers.get(mine.seatId);
+      const plan=peer&&!lane.alone&&lane.hub.epoch?lane.hub.plan(peer):null;
+      this.push(s,{type:tag,status,roomId:room.roomId,phaseEpoch:room.phaseEpoch,
+        roomEventSeq:room.roomEventSeq,rosterRevision:room.rosterRevision,
+        world:publicWorld(room.world),roster:this.lobby.roster(room),ack:mine?.lastInputSeq||0,
+        self:mine?{seatId:mine.seatId,id:mine.ship,lifeId:mine.lifeId,tick:lane.through}:null,
+        sea:lane.spec(),plan},watch?'watchBase':'baseline');
+      return;
+    }
     if(room.localTrial||room.localSolo){
       // Only the owner gets a seed/seat handoff. A locked batch reduced
       // to one pilot has no public trajectory for a queued viewer.
       const seat=s.seat;
       this.push(s,{type:tag,status,roomId:room.roomId,phaseEpoch:room.phaseEpoch,
         roomEventSeq:room.roomEventSeq,rosterRevision:room.rosterRevision,
-        world:watch?null:publicWorld(room.world),roster:watch?[]:this.lobby.roster(room),ack:0,
+        carry:watch?undefined:room.carry,world:watch?null:publicWorld(room.world),roster:watch?[]:this.lobby.roster(room),ack:0,
         self:watch?null:{seatId:seat.seatId,id:seat.ship,lifeId:seat.lifeId,tick:room.world.tick}},
         watch?'watchBase':'baseline');
       this.observers.set(s,room);
@@ -81,7 +105,7 @@ export class Replicator {
   emit(scope,target,event){
     if(scope==='session'){
       if(event.type==='PersonalResult')event={...event,self:compact(target.seat.sim),
-        world:publicWorld(target.room.world)};
+        world:publicWorld(target.room.lane&&target.seat.sim?{...target.room.world,monsters:target.seat.sim.monsters,splashes:target.seat.sim.splashes}:target.room.world)};
       this.push(target,event,'private');
       if(event.type==='Admitted'||event.type==='QueueStatus'&&this.observers.get(target)!==this.lobby.waiting){
         this.baseline(target);
@@ -102,6 +126,10 @@ export class Replicator {
       if(room.localSolo)this.frames.delete(room);
       else this.frames.set(room,createFrame());
       for(const s of this.audience(room))this.baseline(s,'MatchStart');
+      return;
+    }
+    if(room.lane){
+      if(!room.lane.barrier)this.broadcast(room,event,kind==='RosterBaseline'?'roster':'event');
       return;
     }
     const f=this.frame(room);

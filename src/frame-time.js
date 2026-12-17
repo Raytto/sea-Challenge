@@ -27,3 +27,26 @@ export function renderFraction(s,dt,draw,actors){
     s.t=t;s._clock=_clock;s._scroll=_scroll;if(actors)s.monsters=monsters;
   }
 }
+
+// Keep the previous presentation phase when an independently verified
+// checkpoint replaces an ahead/behind prediction. Converge at <= 8%,
+// without skipping a physics step or giving a client free sailing time.
+export class SeaBridge {
+  constructor(frame,tick){this.frame=frame;this.tick=tick}
+  step(tick){
+    const dt=tick-this.tick;
+    this.tick=tick;
+    const d=tick-(this.frame+dt),limit=Math.max(0,dt*.08);
+    this.frame+=dt+Math.max(-limit,Math.min(limit,d));
+    return this.frame;
+  }
+  draw(s,render){
+    const {t,_clock,_scroll}=s;
+    const dt=(this.frame-this.tick)/60;
+    if(!dt)return render();
+    try{
+      s.t+=dt;s._clock+=dt;s._scroll-=dt*s._celerity;
+      return render();
+    }finally{s.t=t;s._clock=_clock;s._scroll=_scroll}
+  }
+}

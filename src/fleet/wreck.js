@@ -223,5 +223,11 @@ export function wreck(book,scene,root,size) {
     }
     active.length=chips.length=0;
   }
-  return {step,dispose};
+  // A clean preview or trial can use its already uploaded mesh again.
+  // Never reuse a missing spar, pierced panel, or outstanding fragment.
+  function rearm(){
+    if(lastStrike>=0||active.length||chips.length||book.pieces.some(p=>p.free||p.health<1))return false;
+    fresh=true;return true;
+  }
+  return {step,dispose,rearm};
 }

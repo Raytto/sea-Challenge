@@ -62,6 +62,10 @@ db.exec(`
     match_id TEXT PRIMARY KEY REFERENCES matches, auth_hash TEXT NOT NULL,
     expires INTEGER NOT NULL, submission TEXT
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS solo_cuts (
+    match_id TEXT PRIMARY KEY REFERENCES solo_permits, seat_id INTEGER NOT NULL,
+    cut INTEGER NOT NULL CHECK(cut>=0), checkpoint TEXT NOT NULL
+  ) STRICT;
   CREATE INDEX IF NOT EXISTS pending_solo ON solo_permits(expires) WHERE submission IS NULL;
 `);
 
@@ -104,9 +108,12 @@ write(() => {
 
 const match = db.prepare('SELECT * FROM matches WHERE match_id=?');
 const owner = db.prepare(`SELECT s.*,m.rules,m.phase,m.tick,m.seed,m.started,p.id,p.receipt,p.posted,
-  v.auth_hash,v.expires,v.submission FROM seats s
+  v.auth_hash,v.expires,v.submission,
+  EXISTS(SELECT 1 FROM solo_cuts c WHERE c.match_id=s.match_id AND c.seat_id<>s.seat_id) AS offshore
+  FROM seats s
   JOIN matches m USING(match_id) LEFT JOIN published p USING(match_id,seat_id)
-  LEFT JOIN solo_permits v USING(match_id)
+  LEFT JOIN solo_permits v ON v.match_id=s.match_id AND NOT EXISTS
+    (SELECT 1 FROM solo_cuts c WHERE c.match_id=s.match_id AND c.seat_id<>s.seat_id)
   WHERE s.match_id=? AND s.token_hash=?`);
 const entries = db.prepare('SELECT * FROM seats WHERE match_id=? ORDER BY seat_id');
 const insertSeat = db.prepare(`INSERT INTO seats(match_id,seat_id,token_hash,ship,name,avatar,version)
@@ -181,9 +188,30 @@ function result(data) {
     valid: status === 'SUNK', tick: seat.end_tick, matchId, saved: true
   };
   return { matchId, phase, result: record, rows, published: !!receipt, receipt, tick,
+    ...(seat.offshore ? { offshore:true } : {}),
     ...(seat.auth_hash ? { localSolo: true, seatId: seat.seat_id } : {}) };
 }
 
+function detach({matchId,seatId,authHash,snapshot},now){
+  const game=match.get(matchId);
+  const live=entries.all(matchId).filter(a=>a.status==='ALIVE');
+  check(game&&game.rules===rules&&game.phase==='RUNNING'&&live.length===1&&live[0].seat_id===seatId);
+  check(typeof authHash==='string'&&/^[0-9a-f]{64}$/.test(authHash)&&snapshot.w.seed===game.seed&&
+    !snapshot.w.waiting&&snapshot.w.tick>=game.tick&&snapshot.seats.length===1&&
+    snapshot.seats[0].seatId===seatId&&snapshot.seats[0].ship===live[0].ship);
+  const checkpoint=JSON.stringify(snapshot);
+  const old=db.prepare('SELECT * FROM solo_cuts JOIN solo_permits USING(match_id) WHERE match_id=?').get(matchId);
+  if(old){
+    if(old.seat_id!==seatId||old.checkpoint!==checkpoint||old.auth_hash!==authHash)throw conflict();
+    return old.cut;
+  }
+  db.prepare('INSERT INTO solo_permits(match_id,auth_hash,expires) VALUES(?,?,?)')
+    .run(matchId,authHash,now+7200000);
+  db.prepare('INSERT INTO solo_cuts(match_id,seat_id,cut,checkpoint) VALUES(?,?,?,?)')
+    .run(matchId,seatId,snapshot.w.tick,checkpoint);
+  db.prepare('UPDATE matches SET tick=? WHERE match_id=?').run(snapshot.w.tick,matchId);
+  return snapshot.w.tick;
+}
 function soloPermit(data, now) {
   const seat = own(data);
   if (!seat.auth_hash || seat.auth_hash !== data.authHash) {
@@ -192,7 +220,9 @@ function soloPermit(data, now) {
   if (seat.status !== 'SUNK' && (seat.status !== 'ALIVE' || seat.rules !== rules || now > seat.expires)) {
     throw new CoopError('SOLO_EXPIRED', 410, '本地航次已退出、过期或规则已更新');
   }
+  const prior=db.prepare('SELECT checkpoint FROM solo_cuts WHERE match_id=? AND seat_id=?').get(seat.match_id,seat.seat_id);
   return { ship: seat.ship, seed: seat.seed, seatId: seat.seat_id,
+    ...(prior?{snapshot:JSON.parse(prior.checkpoint)}:{}),
     ageMs: now - seat.started, digest: seat.submission };
 }
 
@@ -325,6 +355,7 @@ function saveSailor({ key, profile, ttl }, now) {
 const handlers = {
   sailor: ({ key }, now) => findSailor.get(key, now) ?? null,
   saveSailor: (data, now) => write(() => saveSailor(data, now)),
+  detach: (data, now) => write(() => detach(data, now)),
   begin: (data, now) => write(() => begin(data, now)),
   seal: (data, now) => write(() => seal(data, now)),
   soloPermit,

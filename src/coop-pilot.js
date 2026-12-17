@@ -24,7 +24,7 @@ function historyPose(s){
 
 // Decouple the simulation snapshot from the renderer. Once an authoritative
 // correction has landed, only the visible small residual is eased out.
-export class Pilot {
+export class HelmView {
   constructor(message,clock){
     const w=message.world||{waiting:true,monsters:[],splashes:[],supplies:[],tick:0,seed:1};
     const s=this.s=message.self||createSim('speed',w.seed,w.waiting?1:0,w);
@@ -39,16 +39,6 @@ export class Pilot {
     this.world(w);
     if(this.watch)syncSea(s,w.tick);
   }
-  rebase(message,now){
-    const live=this.s,sea=this.sea,wakes=this.wakes,tracks=this.tracks;
-    const previous={x:live.x+this.error.x,z:live.z+this.error.z,
-      y:live.y+this.error.y,heading:live.heading+this.error.heading};
-    const next=new Pilot(message,now);
-    Object.assign(live,next.s);
-    Object.assign(this,next,{s:live,sea,wakes,tracks});
-    if(!this.watch&&Math.abs(this.tick-sea.frame)<150)for(const k in previous)
-      this.error[k]=k==='heading'?wrap(previous[k]-live[k]):previous[k]-live[k];
-  }
   forget(id){this.tracks.delete(id);this.wakes.delete(id)}
   world(w){
     this.supplies=(w.supplies||[]).map(v=>({...v,positionAt:w.tick}));
@@ -57,89 +47,12 @@ export class Pilot {
     s.monsterLevel=w.monsterLevel??(w.waiting?0:w.tick<3600?2:w.tick<5400?3:7);
     if(s.tick>=w.tick)animateMonsters(s);
   }
-  event(e){
-    if(e.type==='World'){this.world(e.world);return}
-    if(e.type==='Motion'){this.motion(e.fields);return}
-    const s=this.s;
-    if(e.type==='SupplySpawn'){
-      if(!this.supplies.some(v=>v.id===e.id))this.supplies.push({...e,positionAt:e.tick});
-    }else if(e.type==='SupplyExpired'){
-      this.supplies=this.supplies.filter(v=>v.id!==e.id);
-    }else if(e.type==='SupplyMarked'){
-      const log=this.supplies.find(v=>v.id===e.id);
-      if(log)Object.assign(log,{markedUntil:e.markedUntil,markedBy:e.seatId});
-    }else if(e.type==='SplashBorn'){
-      if(!s.splashes.some(v=>v.splashId===e.splashId))s.splashes=[...s.splashes,e].slice(-3);
-    }else if(e.type.startsWith('Attack')){
-      const m=s.monsters.find(v=>v.id===e.monsterId&&v.attackId===e.attackId);
-      if(!m)return;
-      if(e.type==='AttackLocked')Object.assign(m,{targetX:e.x,targetZ:e.z,radius:e.radius,
-        contactU:e.contactU,dangerRadius:e.dangerRadius,locked:true});
-      if(e.type==='AttackResolved')Object.assign(m,{hit:!!e.hits.length,missed:!e.hits.length});
-      if(e.type==='AttackEnd')Object.assign(m,{phase:'idle',progress:0,locked:false});
-    }
-  }
-  motion(fields){
-    for(const [id,x,z,alpha,tx,tz,ty,r,u,lock] of fields){
-      const m=this.s.monsters.find(m=>m.id===id);
-      if(!m)continue;
-      Object.assign(m,{x,z,alpha,targetX:tx,targetZ:tz,targetY:ty,locked:!!lock,radius:r,contactU:u});
-    }
-  }
   boat(x){
     const id=x.seatId;
     const track=this.tracks.get(id)||[];
     if(track.length&&track.at(-1).tick>x.tick)return;
     if(track.at(-1)?.tick===x.tick)track.pop();
     track.push(x);if(track.length>14)track.shift();this.tracks.set(id,track);
-  }
-  batch(m,at,rtt){
-    if(m.tick<this.tick)return;
-    this.at=at;this.tick=m.tick;this.ms=Math.min(180,(rtt||0)/2);
-    if(m.type!==NEAR){
-      const present=new Set(m.boats.map(b=>b.seatId));
-      for(const id of this.tracks.keys())if(!present.has(id))this.forget(id);
-    }
-    for(const b of m.boats)this.boat({...b,tick:m.tick});
-    if(this.watch||!m.own||this.s.dead||m.dead)return;
-    const s=this.s,prev={x:s.x,y:s.y,z:s.z,heading:s.heading},before=s.tick;
-    // A long TCP stall can release whole seconds of obsolete corrections
-    // in one task. Keep remote history, skip driver rewind outside the window.
-    if(before-m.tick>36)return;
-    const old=this.history.find(v=>v.tick===m.tick);
-    // The last input actually applied by the room is the baseline. Never
-    // replay a previously acknowledged sail toggle as a second rising edge.
-    this.pending=this.pending.filter(x=>x.seq>m.seq);
-    const publicState={monsters:s.monsters,splashes:s.splashes,claims:s.claims,patches:s.patches};
-    if(old)Object.assign(s,old,publicState);
-    else if(m.tick>s.tick&&m.tick-s.tick<=10){
-      while(s.tick<m.tick)predict(s,s.tick+1>=m.own.appliedAt?m.own.mask:this.inputs);
-    }
-    this.history=this.history.filter(x=>x.tick<m.tick);
-    correctShip(s,m.own);
-    if(this.refit&&this.refit.tick<=m.tick){
-      for(const k of ['rig','cabin','strike','strikes','claims'])if(k in this.refit)s[k]=this.refit[k];
-      this.refit=null;
-    }
-    syncSea(s,m.tick);
-    this.inputs=m.own.mask;
-    let i=0;
-    while(s.tick<before&&s.tick-m.tick<46){
-      if(this.pending[i]&&this.pending[i].tick<=s.tick+1)this.inputs=this.pending[i++].mask;
-      this.forward(this.inputs);
-    }
-    const dist=Math.hypot(prev.x-s.x,prev.z-s.z);
-    this.maxCorrection=Math.max(dist,this.maxCorrection);
-    const sameView=Math.abs(m.tick-this.sea.frame)<150;
-    for(const k in prev){
-      const diff=prev[k]-s[k]+this.error[k];
-      this.error[k]=sameView?(k==='heading'?wrap(diff):diff):0;
-    }
-  }
-  forward(mask){
-    this.history.push(historyPose(this.s));
-    if(this.history.length>70)this.history.shift();
-    predict(this.s,mask);
   }
   viewTick(){return this.sea.frame}
   control(mask,seq){
@@ -210,6 +123,97 @@ export class Pilot {
       s.x=x;s.y=y;s.z=z;s.heading=heading;s.roll=roll;s.pitch=pitch;
       s.t=t;s._clock=_clock;s._scroll=_scroll;
     }
+  }
+}
+
+// Reference synchronizer retained for the v1 protocol and regression tests.
+export class Pilot extends HelmView {
+  rebase(message,now){
+    const live=this.s,sea=this.sea,wakes=this.wakes,tracks=this.tracks;
+    const previous={x:live.x+this.error.x,z:live.z+this.error.z,
+      y:live.y+this.error.y,heading:live.heading+this.error.heading};
+    const next=new Pilot(message,now);
+    Object.assign(live,next.s);
+    Object.assign(this,next,{s:live,sea,wakes,tracks});
+    if(!this.watch&&Math.abs(this.tick-sea.frame)<150)for(const k in previous)
+      this.error[k]=k==='heading'?wrap(previous[k]-live[k]):previous[k]-live[k];
+  }
+  event(e){
+    if(e.type==='World'){this.world(e.world);return}
+    if(e.type==='Motion'){this.motion(e.fields);return}
+    const s=this.s;
+    if(e.type==='SupplySpawn'){
+      if(!this.supplies.some(v=>v.id===e.id))this.supplies.push({...e,positionAt:e.tick});
+    }else if(e.type==='SupplyExpired'){
+      this.supplies=this.supplies.filter(v=>v.id!==e.id);
+    }else if(e.type==='SupplyMarked'){
+      const log=this.supplies.find(v=>v.id===e.id);
+      if(log)Object.assign(log,{markedUntil:e.markedUntil,markedBy:e.seatId});
+    }else if(e.type==='SplashBorn'){
+      if(!s.splashes.some(v=>v.splashId===e.splashId))s.splashes=[...s.splashes,e].slice(-3);
+    }else if(e.type.startsWith('Attack')){
+      const m=s.monsters.find(v=>v.id===e.monsterId&&v.attackId===e.attackId);
+      if(!m)return;
+      if(e.type==='AttackLocked')Object.assign(m,{targetX:e.x,targetZ:e.z,radius:e.radius,
+        contactU:e.contactU,dangerRadius:e.dangerRadius,locked:true});
+      if(e.type==='AttackResolved')Object.assign(m,{hit:!!e.hits.length,missed:!e.hits.length});
+      if(e.type==='AttackEnd')Object.assign(m,{phase:'idle',progress:0,locked:false});
+    }
+  }
+  motion(fields){
+    for(const [id,x,z,alpha,tx,tz,ty,r,u,lock] of fields){
+      const m=this.s.monsters.find(m=>m.id===id);
+      if(!m)continue;
+      Object.assign(m,{x,z,alpha,targetX:tx,targetZ:tz,targetY:ty,locked:!!lock,radius:r,contactU:u});
+    }
+  }
+  batch(m,at,rtt){
+    if(m.tick<this.tick)return;
+    this.at=at;this.tick=m.tick;this.ms=Math.min(180,(rtt||0)/2);
+    if(m.type!==NEAR){
+      const present=new Set(m.boats.map(b=>b.seatId));
+      for(const id of this.tracks.keys())if(!present.has(id))this.forget(id);
+    }
+    for(const b of m.boats)this.boat({...b,tick:m.tick});
+    if(this.watch||!m.own||this.s.dead||m.dead)return;
+    const s=this.s,prev={x:s.x,y:s.y,z:s.z,heading:s.heading},before=s.tick;
+    // A long TCP stall can release whole seconds of obsolete corrections
+    // in one task. Keep remote history, skip driver rewind outside the window.
+    if(before-m.tick>36)return;
+    const old=this.history.find(v=>v.tick===m.tick);
+    // The last input actually applied by the room is the baseline. Never
+    // replay a previously acknowledged sail toggle as a second rising edge.
+    this.pending=this.pending.filter(x=>x.seq>m.seq);
+    const publicState={monsters:s.monsters,splashes:s.splashes,claims:s.claims,patches:s.patches};
+    if(old)Object.assign(s,old,publicState);
+    else if(m.tick>s.tick&&m.tick-s.tick<=10){
+      while(s.tick<m.tick)predict(s,s.tick+1>=m.own.appliedAt?m.own.mask:this.inputs);
+    }
+    this.history=this.history.filter(x=>x.tick<m.tick);
+    correctShip(s,m.own);
+    if(this.refit&&this.refit.tick<=m.tick){
+      for(const k of ['rig','cabin','strike','strikes','claims'])if(k in this.refit)s[k]=this.refit[k];
+      this.refit=null;
+    }
+    syncSea(s,m.tick);
+    this.inputs=m.own.mask;
+    let i=0;
+    while(s.tick<before&&s.tick-m.tick<46){
+      if(this.pending[i]&&this.pending[i].tick<=s.tick+1)this.inputs=this.pending[i++].mask;
+      this.forward(this.inputs);
+    }
+    const dist=Math.hypot(prev.x-s.x,prev.z-s.z);
+    this.maxCorrection=Math.max(dist,this.maxCorrection);
+    const sameView=Math.abs(m.tick-this.sea.frame)<150;
+    for(const k in prev){
+      const diff=prev[k]-s[k]+this.error[k];
+      this.error[k]=sameView?(k==='heading'?wrap(diff):diff):0;
+    }
+  }
+  forward(mask){
+    this.history.push(historyPose(this.s));
+    if(this.history.length>70)this.history.shift();
+    predict(this.s,mask);
   }
 }
 

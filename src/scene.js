@@ -107,9 +107,11 @@ export async function createWorld(canvas,cloudSource,onProgress){
   }
   function mount(next,asPreview=false,replaying=false,watching=false){
     if(__ONLINE__&&team)team.clear(team.watch&&!watching&&!asPreview&&!replaying);
+    const reuse=__ONLINE__&&!watching&&!asPreview&&!replaying&&
+      (cameraState==='dock'||cameraState==='play'&&s?.waiting&&!next.waiting&&!s.dead);
     s=next;hull=SHIPS[s.id];
     if(__ONLINE__&&watching){fleet.clear();ship=null}
-    else ship=fleet.mount(s.id);
+    else ship=fleet.mount(s.id,reuse);
     cameraState=asPreview?'dock':replaying?'film':'play';
     camera.clearViewOffset();
     orbit=elev=0;zoom=1;
@@ -223,6 +225,10 @@ export async function createWorld(canvas,cloudSource,onProgress){
   // Warm the sea, lightning, monster layer and shader variants behind the
   // opaque loading screen. The first storm should not pay that setup cost.
   onProgress(76,'点亮航灯');mount(s);weather.prime();
+  if(__ONLINE__&&!small){
+    team=createCoopFleet(scene,canvas,camera,home);
+    team.prime(s);
+  }
   await render.compileAsync?.(scene,camera);
   frame(.001);
   mount(s,true);onProgress(86,'调整镜头');frame(0);

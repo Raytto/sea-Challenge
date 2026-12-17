@@ -110,17 +110,21 @@ function curse(g){
     a.r=max(a.r,13+2.5*p.carried);
   }
   if(frame===300){
+    a.hits=0;
     for(const q of g.players){
       if(!q.active)continue;
       const dx=q.x-a.x,dz=q.z-a.z,d=hypot(dx,dz);
-      if(d<=a.r)spill(g,q,d?dx/d:1,d?dz/d:0,REEF.cap,'触须击中');
+      if(d<=a.r){
+        a.hits|=1<<g.players.indexOf(q);
+        spill(g,q,d?dx/d:1,d?dz/d:0,REEF.cap,'触须击中');
+      }
       else if(q===p)note(q,g.tick,'擦过浪尖 · 躲开了');
     }
     g.splashes.push({x:a.x,z:a.z,power:a.r/29,tick:g.tick});
   }
   if(frame>=408){g.attack=null;g.next=g.tick+120}
 }
-export function reefStep(g,masks){
+export function reefStep(g,masks,emit){
   if(g.done)return;
   g.tick++;
   const list=g.players;
@@ -147,11 +151,13 @@ export function reefStep(g,masks){
       if(!nearest)continue;
       if(b.until)arr.splice(i,1);else b.ready=g.tick+735;
       nearest.carried++;
+      if(emit)emit(b.until?'recover':'pearl',i,list.indexOf(nearest),1);
       note(nearest,g.tick,(b.until?'捡漏！':'黑珍珠')+' × '+nearest.carried+'   回港 +'+appraisal(nearest.carried));
     }
   }
   for(const p of list)if(p.active&&p.carried&&hypot(p.x,p.z)<=REEF.bank){
     const points=appraisal(p.carried);
+    if(emit)emit('bank',list.indexOf(p),list.indexOf(p),points);
     p.banked+=p.carried;p.carried=0;p.score+=points;p.best=max(p.best,points);
     note(p,g.tick,'灯塔收货  +'+points+' 分');
   }

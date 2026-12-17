@@ -1,3 +1,5 @@
+import {SeaAuditor} from './server/sea-auditor.mjs';
+import {meshStats} from './server/sea-hub.mjs';
 import {createServer} from 'node:http';
 import {createHash,randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -13,7 +15,7 @@ import {Replicator} from './server/coop-net.mjs';
 import {CoopError,openCoopStore} from './server/coop-store.mjs';
 import {SoloVerifier} from './server/coop-solo.mjs';
 import {coopRules} from './server/coop-rules.mjs';
-import {VERSION,readInput} from './src/coop-wire.js';
+import {VERSION,readInput,packSea,unpackSea} from './src/coop-wire.js';
 
 const {WebSocketServer}=createRequire(import.meta.url)('ws');
 const hash=k=>createHash('sha256').update(k).digest('hex');
@@ -66,7 +68,7 @@ function forResult(req){
 
 export async function createCoopServer({
   database=':memory:',classic,origin,trustProxy=false,gateFile,root=null,
-  now=()=>performance.now(),automatic=true,testing={},onCycle
+  now=()=>performance.now(),automatic=true,testing={},onCycle,distributed=false
 }={}){
   const wallOrigin=Date.now()-now();
   const store=await openCoopStore({filename:database,classicFilename:classic,rules:coopRules,
@@ -74,9 +76,9 @@ export async function createCoopServer({
   const solo=new SoloVerifier(store);
   let nextExpiry=0;
   const sessions=new Map(),members=new WeakMap(),tickets=new Map(),buckets=new Map();
-  const stats={inBytes:0,inFrames:0,outBytes:0,outFrames:0,peakBacklog:0,dropped:0,late:0,
+  const stats={pumpMs:0,inBytes:0,inFrames:0,outBytes:0,outFrames:0,peakBacklog:0,dropped:0,late:0,
     sendPeak:0,pauses:0,reopened:0,byType:Object.create(null),frames:Object.create(null)};
-  const gateway=new WebSocketServer({noServer:true,maxPayload:2048,perMessageDeflate:false,clientTracking:true});
+  const gateway=new WebSocketServer({noServer:true,maxPayload:16384,perMessageDeflate:false,clientTracking:true});
   let draining=false,stopping=false,halted=false,closed,clock,stalled=0,healthyFrom=null;
   const blocked=()=>draining||halted||lobby.storageErrors>0||!!(gateFile&&existsSync(gateFile));
   const trace=monitorEventLoopDelay({resolution:12});
@@ -93,7 +95,9 @@ export async function createCoopServer({
     stats.byType[type]=(stats.byType[type]||0)+size;stats.frames[type]=(stats.frames[type]||0)+1;
     ws.send(bytes);return true;
   }
-  const trials=reefHost({send:sendSocket,now,blocked,resolve:key=>store.sailor(key),rate:limit});
+  const mesh=meshStats();
+  const reefOptions={send:sendSocket,now,blocked,resolve:key=>store.sailor(key),rate:limit};
+  const trials=reefHost(reefOptions),pearlNet=reefHost({...reefOptions,distributed:true,stats:mesh});
   function browserProfile(req){
     const tls=browserOrigin(req,origin).startsWith('https://');
     const prefix=(tls?'__Host-':'')+'sea-sailor=';
@@ -102,18 +106,24 @@ export async function createCoopServer({
   }
   const push=(s,msg,type,optional)=>{
     const ws=members.get(s)?.ws;
+    if(type==='seaRelay')msg=packSea(msg,s.room?.phaseEpoch)??msg;
     const sent=sendSocket(ws,msg,type,optional);
     // Deliver a single launch descriptor, then stop control and heartbeats.
     if(sent&&type==='baseline'&&msg.status?.localSolo)ws.close(1000);
     return sent;
   };
   const net=new Replicator(push);
-  const lobby=net.lobby=new Lobby({...testing,store,rules:coopRules,now:now(),
+  const auditor=new SeaAuditor();
+  const share=distributed?{push,stats:mesh,broadcast:(r,m)=>net.broadcast(r,m),
+    rebase:r=>net.rebase(r),handoff:s=>net.baseline(s,'ResumeSnapshot'),
+    verify:spec=>auditor.verify(spec)}:null;
+  const lobby=net.lobby=new Lobby({silentMs:distributed?1850:1000,...testing,share,store,rules:coopRules,now:now(),
     emit:net.emit.bind(net),onStep:net.step.bind(net)});
   function pump(t=now()){
     const started=performance.now();
     const v=lobby.advance(t);
-    trials.step(t);
+    trials.step(t);pearlNet.step(t);
+    stats.pumpMs+=performance.now()-started;
     if(v?.steps)onCycle?.(performance.now()-started,v);
     if(v?.backlog>2){
       stats.late++;
@@ -174,8 +184,8 @@ export async function createCoopServer({
       const t=now();
       pump(t);
       if(t-last>=225){sweep(t);last=t}
-      const simulating=trials.count||lobby.rooms.size>(lobby.waiting?.localTrial?1:0);
-      clock=setTimeout(drive,simulating?5:35);
+      const simulating=trials.count||pearlNet.count||lobby.rooms.size>(lobby.waiting?.localTrial?1:0);
+      clock=setTimeout(drive,simulating?(distributed&&!trials.count?12:5):35);
     };
     clock=setTimeout(drive,5);
   }
@@ -306,7 +316,7 @@ export async function createCoopServer({
           if(pathId==='queue/cancel')lobby.cancel(s,data,t);
           else{
             need(s.state!=='QUEUED','QUEUE_ONLY',409,'请使用取消排队');
-            if(s.room?.localSolo){
+            if(s.room?.localSolo&&!s.seat?.result){
               await store.leaveSolo({matchId:s.room.matchId,resultToken:s.resultToken,authHash:s.soloAuth});
             }
             lobby.leave(s,t);
@@ -358,16 +368,16 @@ export async function createCoopServer({
   const server=createServer({requestTimeout:9000,headersTimeout:8000,maxHeaderSize:8192},http);
   server.on('upgrade',(req,socket,head)=>{
     try{
-      const pearl=req.url==='/coop/v1/reef';
+      const pearl=req.url==='/coop/v1/reef'?trials:req.url==='/coop/v1/reef?sea=2'?pearlNet:null;
       need(!stopping&&(pearl||req.url==='/coop/v1/live')&&req.method==='GET'&&gateway.clients.size<1200);
       need(req.headers.origin===browserOrigin(req,origin));
       checkRate(req,2);
-      gateway.handleUpgrade(req,socket,head,ws=>pearl?trials.accept(ws,browserProfile(req).key):gateway.emit('connection',ws,req));
+      gateway.handleUpgrade(req,socket,head,ws=>pearl?pearl.accept(ws,browserProfile(req).key):gateway.emit('connection',ws,req));
     }catch{socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')}
   });
   gateway.on('connection',ws=>{
     let p,epoch,strikes=0;
-    const speed={},slow={},control={};
+    const speed={},slow={},control={},edgeRate={};
     const limitHello=setTimeout(()=>{if(!p)ws.terminate()},5000);
     function bind(x,t){
       need(x.type==='JoinReady'||x.type==='ResumeHello','HELLO_REQUIRED',401);
@@ -410,6 +420,12 @@ export async function createCoopServer({
         const s=p.session;
         if(ws!==p.ws||epoch!==s.connectionEpoch)stale();
         if(binary){
+          if(distributed&&bytes[0]>=0xa3){
+            limit(edgeRate,1,t,30,52);
+            const lane=s.room?.lane,msg=unpackSea(bytes,s.room?.phaseEpoch,lane?.id);
+            if(msg)lane.ingest(s,msg,t);
+            return;
+          }
           const a=readInput(bytes);
           need(a,'INPUT_INVALID');
           need((s.state==='WAITING'||s.state==='RUNNING')&&s.seat&&!s.room.localTrial&&!s.room.localSolo,
@@ -420,9 +436,13 @@ export async function createCoopServer({
             sendSocket(ws,{type:'InputReset',seq:s.seat.lastInputSeq});
           return;
         }
-        limit(control,1,t,8,18);
         const a=JSON.parse(bytes.toString());
         need(object(a));
+        if(distributed&&(a.type==='Share'||a.type==='Sea'||a.type==='Loss')){
+          limit(edgeRate,1,t,30,52);
+          s.room?.lane?.ingest(s,a,t);return;
+        }
+        limit(control,1,t,8,18);
         if(a.type==='Ping'){
           sendSocket(ws,{type:'Pong',id:a.id>>>0,tick:s.room?.world?.tick??0,epoch},'ping',true);
         }else if(a.type==='RequestBaseline'){
@@ -451,7 +471,8 @@ export async function createCoopServer({
     let live=0;
     for(const {session:s} of sessions.values())if(s.state==='PENDING'||lobby.sessions.has(s))live++;
     return {...stats,net:{...net.traffic,peers:[...net.traffic.peers]},rooms:lobby.rooms.size,
-      reefMatches:trials.count,reefWaiting:trials.waiting,
+      audit:{jobs:auditor.jobs,pending:auditor.pending,frames:auditor.frames,ms:Math.round(auditor.ms)},
+      mesh,reefMatches:trials.count+pearlNet.count,reefWaiting:trials.waiting+pearlNet.waiting,
       sockets:gateway.clients.size,sessions:live,retained:sessions.size-live,queue:lobby.queue.length,
       soloPending:store.soloPending,soloVerifying:solo.jobs.size,soloReplays:solo.replays,
       rss:mem.rss,heap:mem.heapUsed,loop99:trace.percentile(99)/1e6,gate:blocked(),storageErrors:lobby.storageErrors,reviewErrors:lobby.reviewErrors};
@@ -465,7 +486,7 @@ export async function createCoopServer({
     gateway.close();
     server.closeAllConnections();
     await closing;
-    lobby.abort();await lobby.drain();await solo.close();await store.close();
+    lobby.abort();await lobby.drain();await auditor.close();await solo.close();await store.close();
   }
   return {server,lobby,store,net,metrics,drain,pump,sweep,close:()=>closed??=stop()};
 }
@@ -473,7 +494,7 @@ export async function createCoopServer({
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const database=process.env.COOP_DB||resolve('var/coop.sqlite');
   if(database!==':memory:')mkdirSync(dirname(database),{recursive:true});
-  const app=await createCoopServer({database,classic:process.env.CLASSIC_DB||resolve('var/records.sqlite'),
+  const app=await createCoopServer({database,distributed:true,classic:process.env.CLASSIC_DB||resolve('var/records.sqlite'),
     origin:process.env.PUBLIC_ORIGIN,trustProxy:process.env.TRUST_PROXY==='1',gateFile:process.env.COOP_DRAIN,
     root:process.env.DEV_SITE==='1'?resolve('dist'):null});
   app.server.listen(Number(process.env.PORT||18744),'127.0.0.1',()=>console.log('Sea Challenge cooperation ready'));

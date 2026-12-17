@@ -31,7 +31,8 @@ if(!/^\/srv\/(?:[a-zA-Z0-9_-]+\/)*sea-challenge$/.test(app))throw Error('Bad app
 const template=p=>readFileSync(resolve(src,p),'utf8').replaceAll('@@APP_DIR@@',app);
 const site=template('ops/site.conf.in').replace('@@SCRIPT@@',scriptId);
 const files=['package.json','server.mjs','server/records.mjs','server/rules.mjs','server/verify.mjs','src/catalog.js','src/sim.js','src/galleon.js','src/encounters.js'].map(p=>stage(p));
-for(const name of ['server/coop-rules.mjs','bench/capacity.mjs','bench/peer.mjs',...modules])files.push(stage(name));
+for(const name of ['server/coop-rules.mjs','bench/capacity.mjs','bench/peer.mjs',
+  'bench/sea-load.mjs','bench/sea-budget.mjs','src/sea-link.js',...modules])files.push(stage(name));
 for(const name of ['sea-challenge','sea-challenge-coop']){
   const path='ops/'+name+'.service';
   files.push(stage(path,template(path)));

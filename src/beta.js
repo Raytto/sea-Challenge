@@ -1,3 +1,5 @@
+import {SeaBridge} from './frame-time.js';
+import {demoClock} from './tide.js';
 import {el,visible,set} from './navigation.js';
 import {randomSeed} from './leader.js';
 import {trial,trialStep,seaRace,onboard,suitcases,rescue} from './beta-rules.js';
@@ -30,7 +32,7 @@ const footer='<div class="twins">'+button('betaHome','返回首页','flat')+'</d
 
 export function createTrials(ctx){
   const {crew,world,sound,show,dialog,close}=ctx;
-  let g,link,mode,plan,wasOnline=false,held=0,remain=0,lastSignal,ended=false;
+  let g,link,local,bridge,mode,plan,wasOnline=false,held=0,remain=0,lastSignal,ended=false;
   const hud=makeHUD(),bests=new Map();
   function record(){
     if(!g.win)return '';
@@ -71,7 +73,8 @@ export function createTrials(ctx){
     if(!x)reset();
     const names=x?.roster;
     g=trial(mode,x?.seed??randomSeed(),names?.length||1,x?.index??0);
-    wasOnline=!!x;ended=false;held=remain=0;lastSignal=g.said;
+    local=demoClock(g,trialStep);
+    bridge=null;wasOnline=!!x;ended=false;held=remain=0;lastSignal=g.said;
     g.names=names;g.drawOverlay=cockpit(g,plan.name);
     sound.unlock();sound.reset();sound.start();
     ctx.mount(g.s);
@@ -95,7 +98,8 @@ export function createTrials(ctx){
           start,fail:lost,
           local:r=>{
             link=null;
-            g.reef=r;seaRace(g,r.tick);
+            bridge=new SeaBridge(g.tick,r.tick);
+            g.reef=r;seaRace(g,r.tick);local=demoClock(g,trialStep);
             ctx.toast('只剩你一人，保留本局进度，改为单人 18 分目标');
           },
           final:f=>{link=null;blendFrame(g,f,0,0);end()}
@@ -170,10 +174,13 @@ export function createTrials(ctx){
       if(ctx.panel()){held=0;return}
       remain+=dt;held|=mask;
       while(remain>=1/60&&!g.done){
-        trialStep(g,mask|held);held=0;remain-=1/60;
+        local.step(mask|held);held=0;remain-=1/60;
       }
     }
-    render(t,dt);
+    if(__ONLINE__&&bridge&&!g.done){
+      bridge.step(g.tick);
+      bridge.draw(g.s,()=>render(t,dt));
+    }else render(t,dt);
   }
   function boot(){
     for(const b of document.querySelectorAll('[data-demo]'))b.onclick=()=>open(b.dataset.demo);
@@ -188,7 +195,7 @@ export function createTrials(ctx){
     neutral(){held=0;link?.send(0)},
     ...(__TEST_BUILD__?{data:()=>g,step:(n,input)=>{
       if(!g||link||ended||ctx.panel())return;
-      for(let i=0;i<n&&!g.done;i++)trialStep(g,input);
+      for(let i=0;i<n&&!g.done;i++)local.step(input);
       render(performance.now(),Math.min(.1,n/60));
     }}:{})};
 }

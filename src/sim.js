@@ -1,3 +1,4 @@
+import {swell as districtSwell,FIELD_GLSL} from './tide.js';
 import {galleonHull,rigNew,rigMotion,rigImpact,rigFlood} from './galleon.js';
 import {initEncounters,resetEncounters,moveEncounters,resolveEncounters} from './encounters.js';
 
@@ -164,12 +165,13 @@ export function water(s,x,z) {
     + .134*sin(-.238*x+.556*z-2.44*t+a)
     + .067*sin(.811*x+.62*z-3.17*t-a)
     + .087*sin(-.513*x+.197*z-2.32*t+3.5*a);
-  return y+s._chop*(swell+deep*(1-.82*top))+(s.splashes?.length?impactSea(s,x,z):0);
+  const district=s.tide?districtSwell(s.tide,x,z,t):0;
+  return y+s._chop*(swell+deep*(1-.82*top)+district)+(s.splashes?.length?impactSea(s,x,z):0);
 }
 
 // Keep this expression in sync with water(). The zw components are exact
 // derivatives of the height, for normals without two extra height samples.
-export const WAVE_GLSL = `
+export const WAVE_GLSL = FIELD_GLSL+`
 uniform vec4 uSeaPacket; // along-track offset, height, width, chop
 uniform vec3 uSeaClock;  // time, seed phase, lateral phase
 uniform vec3 uTrain;     // isolated swell height, half span and row pattern
@@ -268,6 +270,12 @@ vec4 seaSurface(vec2 p) {
   vec3 bulk=deepSwell(r,x,k,phase);
   primary+=bulk.x;
   slope+=bulk.yz;
+  if(uTide>0.){
+    vec3 district=tideHeight(p,t);
+    primary+=district.x*uSeaPacket.w;
+    slope+=district.yz*uSeaPacket.w;
+    whitecap=max(whitecap,.56*smoothstep(.6,1.15,district.x+.22*w2)*smoothstep(.12,.84,uSeaPacket.w));
+  }
   vec4 wash=impactSea(p);
   return vec4(primary+uSeaPacket.w*(swell+deep*(1.-.82*top))+wash.x,min(1.,whitecap+wash.y),slope+wash.zw);
 }
@@ -277,6 +285,7 @@ float crest(vec2 p) { return seaSample(p).y; }
 `;
 
 export function updateWaves(uniforms,s) {
+  (uniforms.uTide??={value:0}).value=s.tide||0;
   const pack = (uniforms.uSeaPacket ??= {value:new Float32Array(4)}).value;
   pack[0]=s._scroll; pack[1]=s._height; pack[2]=s._width; pack[3]=s._chop;
   const clock = (uniforms.uSeaClock ??= {value:new Float32Array(3)}).value;
@@ -329,7 +338,7 @@ export function createSim(id,seed,level=0,world=null) {
     parts:{bow:1,port:1,starboard:1,stern:1,drive:1,rudder:1},
     health:1,flood:0,capsizing:0,dead:false,reason:'',
     waveHeading:0,waveHeight:0,eta:0,optimal:0,hit:0,event:null,breaker:null,_drenched:null,
-    _clock:0,_pattern:floor(noise(seed,4)*65536),_celerity:26.0,_origin:0,_phase:noise(seed,1)*TAU,
+    tide:world?.tide||0,_clock:0,_pattern:floor(noise(seed,4)*65536),_celerity:26.0,_origin:0,_phase:noise(seed,1)*TAU,
     _bendPhase:Math.PI/2+(noise(seed,2)-0.5)*0.64,
     _next:0,_wave:null,_pastWave:null,_side:0,_heave:0,_heaveV:0,_rise:0,_surface:0,
     _pitchV:0,_rollV:0,_tipped:0,_spent:false,_braceTicks:0,_released:60,_primed:false,

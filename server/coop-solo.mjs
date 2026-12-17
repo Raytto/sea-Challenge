@@ -13,9 +13,9 @@ const invalid = () => new CoopError('SOLO_INVALID', 400, '本地航程的时长�
 
 // Store exactly one mask per transition. Frame zero is applied *before*
 // the first 1/60-second step, matching the client and the classic recorder.
-function pack(ship, { ticks, inputs }) {
-  if (!Number.isSafeInteger(ticks) || ticks < 1 || ticks > MAX_TICKS
-      || !Array.isArray(inputs) || !inputs.length || inputs.length > Math.min(ticks, MAX_INPUTS)) throw invalid();
+function pack(ship, { ticks, inputs }, offset=0) {
+  if (!Number.isSafeInteger(ticks) || ticks <= offset || ticks > MAX_TICKS
+      || !Array.isArray(inputs) || !inputs.length || inputs.length > Math.min(ticks-offset, MAX_INPUTS)) throw invalid();
   const changes = new Uint32Array(inputs.length);
   const maximum = ship === 'galleon' ? 255 : 31;
   let previous = -1;
@@ -24,7 +24,7 @@ function pack(ship, { ticks, inputs }) {
     const pair = inputs[i];
     if (!Array.isArray(pair) || pair.length !== 2) throw invalid();
     const [frame, mask] = pair;
-    if (!Number.isInteger(frame) || frame <= previous || frame >= ticks || (!i && frame !== 0)
+    if (!Number.isInteger(frame) || frame <= previous || frame >= ticks-offset || (!i && frame !== 0)
         || !Number.isInteger(mask) || mask === last || mask < 0 || mask > maximum) throw invalid();
     changes[i] = (frame << 8) | mask;
     previous = frame;
@@ -35,10 +35,10 @@ function pack(ship, { ticks, inputs }) {
   return { ticks, changes, digest };
 }
 
-function replay({ seed, seatId, ship }, { ticks, changes }) {
+function replay({ seed, seatId, ship, snapshot }, { ticks, changes }) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(verifier, {
-      workerData: { seed, seatId, ship, ticks, changes }, transferList: [changes.buffer],
+      workerData: { seed, seatId, ship, ticks, changes, snapshot }, transferList: [changes.buffer],
       env: {}, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 }
     });
     let answer;
@@ -72,7 +72,7 @@ export class SoloVerifier {
 
   async finish(credentials, payload) {
     const permit = await this.store.soloPermit(credentials);
-    const packed = pack(permit.ship, payload);
+    const packed = pack(permit.ship, payload, permit.snapshot?.w.tick||0);
     const { digest, ticks } = packed;
     if (permit.digest) {
       if (digest !== permit.digest) throw conflict();

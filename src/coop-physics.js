@@ -1,5 +1,6 @@
 // Authoritative room steps and local helm prediction. One call = 1/60 s.
 // Only stepWorld owns the shared actors, contacts, pickups and fatalities.
+import {fieldKey} from './tide.js';
 import {playable} from './catalog.js';
 import {SHIPS,createSim,beginStep,floatHull,crossSea,finishStep,forecast,syncSea,water} from './sim.js';
 import {timing,lightReach,heavyReach,armSection,armPower,publicStrike} from './encounters.js';
@@ -32,7 +33,7 @@ formation.sort((a,b)=>a.d-b.d||a.z-b.z||a.x-b.x);
 
 export function createWorld(seed,waiting=false,tick=0) {
   if(!Number.isInteger(seed)||!Number.isSafeInteger(tick)||tick<0) throw new RangeError('Bad room clock');
-  const w={seed,waiting,tick,monsters:[],splashes:[],supplies:[],monsterLevel:0,
+  const w={seed,tide:fieldKey(seed),waiting,tick,monsters:[],splashes:[],supplies:[],monsterLevel:0,
     contacts:new Map(),_frames:[],_monsters:0,_attacks:0,_intent:null,_nextAttack:90*60,
     _supplies:0,_batch:0,_nextSupply:30*60};
   if(!waiting) populate(w,[],[],true);

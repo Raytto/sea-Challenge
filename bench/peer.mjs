@@ -2,7 +2,7 @@
 // is posted by a simulation. The default benchmark creates its own server.
 import {createRequire} from 'node:module';
 import {randomBytes} from 'node:crypto';
-import {VERSION,inputBytes,readState} from '../src/coop-wire.js';
+import {VERSION,inputBytes,unpackCut,readState,unpackSea} from '../src/coop-wire.js';
 const {WebSocket}=createRequire(import.meta.url)('ws');
 
 export const nonce=()=>randomBytes(32).toString('hex');
@@ -36,6 +36,16 @@ export class Peer{
         if(sock!==this.ws)return;
         this.stats.received++;this.stats.bytes+=raw.length;
         if(binary){
+          if(raw[0]===0xa4){
+            const msg=unpackSea(raw,this.baseMessage?.phaseEpoch,this.baseMessage?.sea?.id);
+            if(msg)this.onMessage?.(msg);
+            return;
+          }
+          const cut=unpackCut(raw);
+          if(cut){
+            if(cut.phaseEpoch===this.baseMessage?.phaseEpoch){this.tick=cut.t;this.onMessage?.(cut)}
+            return;
+          }
           const msg=readState(raw);this.stats.batches++;this.batch=msg;this.tick=msg.tick;
           this.onBatch?.(msg);return;
         }
