@@ -166,7 +166,7 @@ body[data-source=pad] #home,body[data-source=pad] button,body[data-source=pad] #
 #pick{pointer-events:none;display:flex;align-items:center;justify-content:flex-end;padding:4vh 5vw;background:linear-gradient(90deg,transparent 43%,#02121c5e 84%,#08111c78)}
 #pick button,#pick section,#hud button{pointer-events:auto}
 #hangarBack{position:absolute;top:max(22px,env(safe-area-inset-top));left:var(--edge)}
-.dragTip{position:absolute;left:33%;bottom:6vh;transform:translateX(-50%);color:#ccdee7;font-size:13px;text-shadow:0 1px 8px #000;letter-spacing:.16em}
+.dragTip{position:absolute;white-space:nowrap;pointer-events:none;left:33%;bottom:6vh;transform:translateX(-50%);color:#ccdee7;font-size:13px;text-shadow:0 1px 8px #000;letter-spacing:.16em}
 #chart,#overlay,#result section{width:min(408px,42vw);padding:clamp(20px,2.2vw,36px);border-radius:9px;background:linear-gradient(155deg,#102636eb,#04111bf7);border:1px solid #cae6f430;box-shadow:0 16px 90px #01071455;backdrop-filter:blur(18px);overflow:auto;scrollbar-width:thin;max-height:93dvh}
 .overline{color:var(--fire);font:600 13px var(--cn);letter-spacing:.16em;margin-bottom:6px}
 #chart h2,#overlay h2,#result h2{font-size:clamp(23px,2vw,32px);letter-spacing:.05em}

@@ -12,7 +12,7 @@ import {rules} from '../server/rules.mjs';
 import {coopRules} from '../server/coop-rules.mjs';
 
 // Keep the two judges on the same development origin; no real user data.
-test('A01/A15/A16/A17 · two boards share a code while classic and cooperation stay independent',async t=>{
+test('A01/A15/A16/A17 · two boards are automatically matched while classic and cooperation stay independent',async t=>{
   const parent=realpathSync(process.env.CWW_JOB_RUNTIME||tmpdir());
   const root=mkdtempSync(join(parent,'sea-local-'));
   let game;
@@ -53,7 +53,7 @@ test('A01/A15/A16/A17 · two boards share a code while classic and cooperation s
     body:JSON.stringify({ship:'panel',rules:version}),signal:AbortSignal.timeout(3500)});
   assert.equal((await classic(coopRules)).status,409);
   const a=new Peer(origin,coopRules,10,'panel'),b=new Peer(origin,coopRules,11,'surf');
-  users.push(a,b);await a.open();b.profile.roomCode=a.status.roomCode.toLowerCase();await b.open();
+  users.push(a,b);await a.open();await b.open();
   assert.equal(b.status.roomId,a.status.roomId);
   assert.notEqual(a.status.seatId,b.status.seatId);
   assert.equal(b.baseMessage.roster.length,2);

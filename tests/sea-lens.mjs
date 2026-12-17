@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {createSim,advanceWaves,SHIPS} from '../src/sim.js';
+import {createSim,advanceWaves,water,SHIPS} from '../src/sim.js';
 import {swimmerPose} from '../src/fleet/swimmer-pose.js';
-import {boardLens,orbitLens} from '../src/scene.js';
+import {previewPose,boardLens,orbitLens} from '../src/scene.js';
 import {createOcean,lensWater,swimDepth} from '../src/ocean.js';
+
+import {silhouette} from '../src/cthulhu.js';
+import {playable} from '../src/catalog.js';
 
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,a+' vs '+b);
 
@@ -97,4 +100,48 @@ test('the same ocean samples the visible clock, enables particles only underwate
   camera.position.y=surface;
   near(update().eyeWaterDiff,0);
   assert.ok(sea.material.transparent);
+});
+
+test('dock elevation reaches within half a degree of both poles without cutting through the hull',()=>{
+  for(const id of playable){
+    const l=SHIPS[id].length;
+    const r=Math.hypot(l*1.55,l*.23);
+    for(const sign of [-1,1]){
+      const p=orbitLens(l*1.55,l*.23,sign*12,{},true);
+      near(Math.hypot(p.away,p.rise),r);
+      assert.ok(p.away>0&&sign*p.pitch>89.5*Math.PI/180);
+      if(sign<0){
+        const s=createSim(id,3018,2);
+        previewPose(s,3.77);
+        const lens=lensWater(s,{x:0,y:s.y+.24*l+p.rise,z:p.away});
+        assert.ok(lens.dive>.9,id);
+      }
+    }
+  }
+});
+
+test('a crest lifts the bow then stern of every preview using real water stations, with no voyage side effects',()=>{
+  for(const id of playable){
+    const h=SHIPS[id],s=createSim(id,3018,2);
+    const before=structuredClone(s.parts);
+    for(const dt of [3.7244,.9744]){
+      previewPose(s,dt);
+      const bow=water(s,0,-h.length*.405),stern=water(s,0,h.length*.405);
+      const port=water(s,-h.beam*.42,0),starboard=water(s,h.beam*.42,0);
+      near(s.pitch,Math.atan((bow-stern)/(.81*h.length)));
+      near(s.roll,Math.atan((starboard-port)*Math.cos(s.pitch)/(.84*h.beam)));
+      assert.ok(dt>1?s.pitch>.09:s.pitch<-.05,id);
+      near(s.y,.54*water(s,0,0)+.12*(bow+stern)+.11*(port+starboard));
+      assert.equal(s.tick,0);assert.equal(s.t,0);assert.equal(s.health,1);
+      assert.deepEqual(s.parts,before);
+    }
+  }
+});
+
+test('the creature keeps its height and eye level in metres as a boat approaches',()=>{
+  const p=silhouette(1440);
+  near(p.scale,1440*1.37);near(p.eye,1440*.355);
+  const eyes=[2130,1325,950,770].map(d=>Math.atan2(p.eye,d-p.depth*.286));
+  for(let i=1;i<eyes.length;i++)assert.ok(eyes[i]>eyes[i-1]);
+  assert.ok(eyes.at(-1)>Math.PI/4);
 });

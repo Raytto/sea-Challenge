@@ -34,9 +34,12 @@ void main(){
   #ifndef ARM
     float back=smoothstep(-.015,.40,-v.z+.054);
     float skull=smoothstep(.655,.875,v.y);
-    v.z+=.060*smoothstep(.015,.231,v.z)-back*.59-skull*.18;
-    v.x+=.095*skull*back+.035*back*sin(v.y*8.);
-    v.y+=max(v.y-.717,0.)*.87;
+    v.z+=.060*smoothstep(.015,.231,v.z)-back*.38-skull*.096;
+    v.x+=.053*skull*back+.028*back*sin(v.y*8.);
+    // Leave the face at anatomical width. Only the long, outer arms fan
+    // out along the horizon. Smooth widening avoids a seam at the cheeks.
+    v.x*=1.+.43*smoothstep(.23,.73,abs(v.x));
+    v.y+=max(v.y-.717,0.)*.50;
     v.y+=.074*smoothstep(.28,.65,abs(v.x))*smoothstep(.30,.66,v.y);
     v.z-=.25*smoothstep(.53,.85,abs(v.x))*back;
   #endif
@@ -113,14 +116,14 @@ void main(){
       vec3(.067,.115,.145)*(.12+.41*key+.43*rim+1.53*lightPath)*(.56+.44*ridge),beard);
     vec3 eye=vec3(abs(skin.x),skin.y,skin.z)-vec3(.082,.682,.24);
     float corona=exp(-length(eye*vec3(23.,39.,17.))*2.4);
-    col+=vec3(.31,.092,.016)*corona;
+    col+=vec3(.42,.117,.013)*corona;
     // Ridges catch light through a narrow break; the unlit side is a silhouette.
     col+=vec3(.064,.103,.124)*rim*(.22+.46*relief+.43*local)*(1.-air);
     col+=vec3(.18,.28,.36)*flash*relief*key*(.22+rim*.64+.20*ridge);
     float crease=1.-smoothstep(.032,.127,abs(skin.y-.685));
     col*=1.-crease*relief*.31;
   #elif defined(EYE)
-    col=mix(vec3(.74,.284,.070),vec3(1.,.47,.123),aggression);
+    col=mix(vec3(.88,.32,.061),vec3(1.,.48,.108),aggression);
     col+=vec3(.29,.24,.12)*lightPath;
     transmittance=.974;
   #else
@@ -144,6 +147,13 @@ void main(){
   #ifdef ARM
     gl_FragColor=vec4(col,alpha*smoothstep(2.,5.5,dist)*smoothstep(.005,.173,armUV.x));
   #else
+    #ifdef BODY
+      // Moonless ambient light reveals the mass, with no filigree.
+      // A short directional shaft restores texture below the flash only.
+      float reveal=smoothstep(.01,.52,lightPath);
+      col=mix(vec3(.003,.009,.016)+air*vec3(.012,.020,.027)+
+          vec3(.17,.044,.003)*corona,col,.135+.865*reveal);
+    #endif
     float opacity=alpha*clamp(transmittance,.035,1.);
     gl_FragColor=vec4(col*opacity,opacity);
   #endif
@@ -185,8 +195,7 @@ function anatomy(){
     body(.355*s,.125,.043,.116,.217,.118,.34*s);
     body(.081*s,.716,.192,.102,.043,.057,.32*s,-.05*s);
     body(.088*s,.662,.193,.073,.031,.047,.29*s);
-    body(.082*s,.682,.236,.0105,.0050,.012,.22*s,0,0,eyes);
-    body(.113*s,.696,.231,.0034,.0027,.006,.20*s,0,0,eyes);
+    body(.082*s,.682,.236,.011,.0064,.012,.22*s,0,0,eyes);
     for(let j=0;j<6;j++){
       const u=.019*j;
       add([[s*(.018+u),.711+j*.009,.217-j*.008],[s*(.042+u),.842,.143-u*.44],
@@ -319,6 +328,13 @@ function strikingArm(material){
   return {mesh,sweep};
 }
 
+// An individual keeps its proportions in metres, even at point-blank range.
+// Perspective and weather decide how much of the crown fits in the view.
+export function silhouette(height){
+  const scale=1.37*height;
+  return {scale,eye:.355*height,depth:1.04*height};
+}
+
 export function oldOnes(scene){
   // Render the silhouette in its own depth pass. The sky then composites it
   // *between* storm layers, with an optical blur instead of a cut-out edge.
@@ -357,14 +373,11 @@ export function oldOnes(scene){
         if(strength<=0)continue;
         const {form,uniforms,arm}=pool[index++]||create();
         const d=max(1,Math.hypot(s.x-m.x,s.z-m.z));
-        const H=m.height,R=min(H,d*.94);
-        // Much of the body is below the surface. Keep the brow below the
-        // cloud ceiling even when the dome and outer arms go off screen.
-        const eye=min(H*.274,d*.224);
+        const {scale,eye,depth}=silhouette(m.height);
         form.visible=true;
-        form.position.set(m.x,eye-.682*R+1.27*sin(t*.16+m.id),m.z);
+        form.position.set(m.x,eye-.682*scale+1.27*sin(t*.16+m.id),m.z);
         form.rotation.y=Math.atan2(s.x-m.x,s.z-m.z)+.132*(m.side||1);
-        form.scale.set(min((m.distant?2.10:2.01)*H,1.91*d),R,min(1.19*H,.955*d));
+        form.scale.set(scale,scale,depth);
         uniforms.rangeM.value=d;
         uniforms.time.value=t;uniforms.alpha.value=strength;
         uniforms.flash.value=flash;uniforms.flareDir.value.copy(dir);

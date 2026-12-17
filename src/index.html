@@ -44,7 +44,7 @@
       </svg>
       <div><h1>克苏鲁冲浪模拟器</h1><em>CTHULHU SURF SIMULATOR</em></div>
     </div>
-    <div class="release"><span>V1.2</span></div>
+    <div class="release"><span>V1.3</span></div>
     <div class="load-meter" role="progressbar" aria-label="加载海域" aria-valuemin="0" aria-valuemax="100"><div id="loadBar"></div></div>
     <div class="load-info"><span id="loading">唤醒深海</span><span id="percent">0%</span></div>
     <div class="credits">cover by GPT<br>design by PP</div>
@@ -81,8 +81,8 @@
       <button class="mode primary" id="enterSea"><i data-icon="helm"></i><span><strong id="enterText">点击屏幕开始</strong><small>Enter 键　/　手柄 A</small></span><i data-icon="right"></i></button>
     </div>
     <div class="choices" id="modes" hidden>
-      <button class="mode primary" id="challenge"><i data-icon="helm"></i><span><strong>挑战模式</strong><small>风浪渐强，巨浪不时袭来，按生存时间排名</small></span><i data-icon="right"></i></button>
-      <button class="mode secondary" id="experience"><i data-icon="wave"></i><span><strong>体验模式</strong><small>随时换船，调整风浪和克苏鲁等级</small></span><i data-icon="right"></i></button>
+      <button class="mode primary" id="experience" title="体验模式 · TM"><i data-icon="wave"></i><span><strong>体验模式</strong><small>随时换船，调整风浪和克苏鲁等级</small></span><i data-icon="right"></i></button>
+      <button class="mode secondary" id="challenge"><i data-icon="helm"></i><span><strong>经典模式</strong><small>独自迎战巨浪，按生存时间排名</small></span><i data-icon="right"></i></button>
     </div>
   </section>
   <section class="board">
@@ -92,7 +92,7 @@
     <div id="ranks" aria-live="polite"></div>
     <small id="syncError" class="warn" role="status" hidden>更新失败，暂时保留上次排名</small>
   </section>
-  <div class="credit">CTHULHU SURF SIMULATOR <b>／</b> V1.2</div>
+  <div class="credit">CTHULHU SURF SIMULATOR <b>／</b> V1.3</div>
 </div>
 <div id="tools" hidden>
   <button id="volume" class="circle" aria-label="声音" title="声音 M"><i data-icon="speakers"></i></button>
@@ -103,7 +103,7 @@
   <button id="hangarBack" class="glass"><i data-icon="return"></i> 返回</button>
   <div class="dragTip" id="dragTip">拖动查看船体</div>
   <section id="chart">
-    <div class="overline" id="chartOver">挑战模式</div>
+    <div class="overline" id="chartOver">经典模式</div>
     <h2>选择载具</h2>
     <div id="boats" class="tabs" role="group" aria-label="载具"></div>
     <div class="shipTitle"><h3 id="vesselName"></h3><span id="featured" hidden>推荐</span><span id="vesselIndex"></span></div>

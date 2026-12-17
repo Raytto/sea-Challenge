@@ -17,9 +17,11 @@ const fleetCSS=`
 #coopLabels .plate,#coopLabels .echo{position:absolute;top:0;left:0;display:flex;align-items:center;justify-content:center;
  height:27px;border:1px solid var(--label-rim);border-radius:15px;gap:5px;box-shadow:0 2px 7px #01131dc4;
  white-space:nowrap;font:600 12px/1 var(--cn,sans-serif);color:#f5fdff;background:linear-gradient(100deg,#123142ed,#061521dc);text-shadow:0 1px 2px #000}
-#coopLabels .plate svg{margin-left:-4px}
+#coopLabels .plate{--label-rim:#64adff98;color:var(--mate,#84c4ff)}
+#coopLabels .plate svg{margin-left:-4px;border-radius:50%;box-shadow:0 0 0 1px #66acff}
+#coopLabels .plate bdi,#coopLabels .plate em{color:var(--mate,#84c4ff)}
 #coopLabels bdi{font-weight:600;text-overflow:ellipsis;overflow:hidden}
-#coopLabels .plate em{color:#9fe7f1;font:600 12px/1 var(--num,sans-serif)}
+#coopLabels .plate em{font:600 12px/1 var(--num,sans-serif)}
 #coopLabels .plate.isAway{border-color:#ffb46d}
 #coopLabels .plate.isAway:after{content:"";position:absolute;top:1px;right:-1px;width:6px;height:6px;border-radius:50%;background:#ffaf55;box-shadow:0 0 0 1px #031823}
 #coopLabels .plate.mini{height:24px}
@@ -108,7 +110,7 @@ export function positionPlate(item,area,used){
   for(const mini of [false,true]){
     if(mini&&urgent)break;
     const w=mini?24:width;
-    if(edge&&!urgent&&!mini)continue;
+    if(edge&&!urgent&&!mini&&!item.fullName)continue;
     const hint=item.slot?.hint;
     if(hint&&hint.mini===mini&&hypot(hint.dx,hint.dy)<70){
       const p=at(w,hint.dx,hint.dy,mini);
@@ -169,7 +171,7 @@ function placePlate(slot,item,p){
   tip.hidden=!item.edge;
   line.hidden=item.edge||len<6||len>=188;
   if(item.edge){
-    const d=min(48,hypot((.5*p.w+8)*cos(item.angle),(.5*p.h+8)*sin(item.angle)));
+    const d=min((.5*p.w+7)/max(.01,abs(cos(item.angle))),(.5*p.h+7)/max(.01,abs(sin(item.angle))));
     tip.style.transform='translate(-50%,-50%) rotate('+item.angle+'rad) translateX('+d+'px) rotate(45deg)';
   }else if(!line.hidden){
     line.style.width=round(len)+'px';
@@ -446,7 +448,7 @@ export function createCoopFleet(scene,canvas,camera,home){
     const approach=((b.vx-s.vx)*(s.x-b.x)+(b.vz-s.vz)*(s.z-b.z))/max(distance,1);
     const risk=!watching&&gap<max(8,approach*.82);
     const priority=selectedBoat?-1000:risk?-360:anchor.edge?2450:Math.floor(distance/4)*4;
-    markers.push({...anchor,slot,width:slot.width,priority:priority+b.seatId*.001,urgent:selectedBoat,icon:true});
+    markers.push({...anchor,slot,width:slot.width,priority:priority+b.seatId*.001,urgent:selectedBoat,icon:true,fullName:data.boats.length<=6||risk});
   }
   function heightPixels(size,x,y,z){
     return size*height/(2*Math.tan(camera.fov*PI/360)*max(1,hypot(camera.position.x-x,camera.position.y-y,camera.position.z-z)));

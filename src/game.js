@@ -1,4 +1,5 @@
 import {FrameBudget,renderFraction} from './frame-time.js';
+import {createTrials} from './beta.js';
 import {createCoop} from './coop.js';
 import {isBoard,isRider} from './catalog.js';
 import {SHIPS,createSim,step,setMonsterLevel} from './sim.js';
@@ -34,6 +35,7 @@ function enter(){
   gate=false;visible('gate',false);visible('modes');sound.unlock();refreshBoard();
 }
 function back(){
+  if(lab?.dismiss(panel))return;
   if(panel){if((panel==='manual'||panel==='look')&&view==='play')pause();else closePanel()}
   else if(crew?.back())return;
   else if(view==='play')free?switchShip():pause();
@@ -63,7 +65,8 @@ const controller=controls({
     if(action==='center'&&(where()==='play'||where()==='pick'))return world.center();
     if(where()!=='play')return menu.menu(action);
     if(action==='pause'||action==='back')pause();
-    if(action==='help')manual();
+    if(action==='help')lab?.active?pause():manual();
+    if(action==='x'&&lab?.active)tap|=32;
     if(action==='y')el('camera').click();
     if(action==='x'&&crew?.live)crew.mark();
     if(action==='x'&&free)adjust();
@@ -88,6 +91,12 @@ const crew=__ONLINE__?createCoop({
     world.mount(s,false,false,watch);
   },
   rumble(force){if(!world.reduced)controller.rumble(225,force,.5)}
+}):null;
+const lab=typeof __TRIALS__!=='undefined'&&__TRIALS__?createTrials({
+  world:()=>world,crew,sound,toast,enter,show,dialog,close:closePanel,home:()=>home(ship),
+  rain:rainView,pad:()=>controller.pad,panel:()=>panel,
+  rumble(power){if(!world.reduced)controller.rumble(170,power,.24)},
+  mount(s){state=s;run=null;free=false;death=0;world.mount(s)}
 }):null;
 function orderSail(index){
   if(where()!=='play'||!state?.rig)return;
@@ -139,7 +148,7 @@ function pick(experience,together=false){
   if(!together)crew?.clearPick();
   free=experience;show('pick');sound.unlock();
   el('mission').innerHTML=icon('wave')+'迎浪航行，浪到前最后一秒压舱。';
-  set('chartOver',free?'体验模式':__ONLINE__?'经典挑战':'挑战模式');
+  set('chartOver',free?'体验模式':'经典模式');
   visible('startSea',free);visible('mission',!free);
   set('launch','');el('launch').innerHTML='出航 '+icon('right');
   el('startSlider').value=level;set('seaLabel',seaName(level));
@@ -165,7 +174,7 @@ function setRun(id,seed,ticket,oldSea){
 }
 async function depart(){
   if(starting||submitting)return;
-  if(crew?.choosing){crew.edit();return}
+  if(crew?.choosing){crew.join();return}
   starting=true;disabled(true);visible('launchError',false);
   let launch=el('launch');launch.textContent='正在出航…';
   try{
@@ -177,7 +186,7 @@ async function depart(){
   }finally{starting=false;disabled(false);launch.innerHTML='出航 '+icon('right')}
 }
 function closePanel(){
-  if(panel==='crewProfile'&&!crew?.live)crew?.abortJoin();
+  if(panel==='crewProfile'&&crew?.saving)return;
   visible('layer',false);panel='';clearInput();controller.neutral();lastTime=clock();
   if(focusBack?.isConnected&&focusBack!==document.body&&!focusBack.hidden)focusBack.focus({preventScroll:true});
   focusBack=null;
@@ -191,6 +200,7 @@ function dialog(name,title,content){
 const button=(id,label,cls='action primary')=>'<button class="'+cls+'" id="'+id+'">'+label+'</button>';
 function pause(){
   if(view!=='play')return;
+  if(lab?.active){lab.pause();return}
   if(crew?.live){crew.pause();return}
   const info=SHIPS[state.id].name+'　'+time(state.tick)+'　已过 '+run.waves+' 列浪';
   dialog('pause','航行暂停','<p class="stats">'+info+'</p>'+conditionReport(state)+button('continue','继续航行')+
@@ -243,7 +253,7 @@ function manual(){
     '<p><strong>04　躲避触须</strong></p><p>挑战开始 90 秒后，远海的克苏鲁能用触须轻扫船身。继续靠近会招来重击，粗壮的腕身能抽碎船体。看见触须扬起就转向，临近落点再压舱。即使躲过直击，也要用船首迎向落水后的三道浪。</p>'+
     '<div class="hintbox">手柄　左摇杆转向，RT / LT 控制动力，A 压舱<br>十字键 ← ↑ → 分别开合前、主、后帆<br>右摇杆环顾，按下回正，Y 切换视角<br>Menu 暂停，体验中 LB 换船，X 调浪，RB 调克苏鲁</div>'+
     '<div class="hintbox">ROSE 版　按住前进，两人划水蹬腿。迎浪时用空格或手柄 A 抓牢。急刹或浪击可能冲走同伴，落单后仍能继续划水。<br><br>冲浪板　趴板划水迎浪，速度合适会自动起身。用小幅度转向稳住重心，按空格或手柄 A 蹲低。留意左下角的平衡条。<br><br>自由泳　W 持续划水，A / D 转向，S 后退。迎浪前 0.3–0.8 秒按住空格或手柄 A 短潜，过浪松开换气。注意氧气和体力。</div>'+
-    (__ONLINE__?'<p><strong>05　合作挑战</strong></p><p>试航时可以互撞，出航时全部修复。复制房间码即可邀请同伴。驶过浮木能自动修补，每人可领一次。靠近后按 F 或手柄 X 标记给同伴。菜单不会暂停联机航程。</p>':'')+
+    (__ONLINE__?'<p><strong>05　多人挑战</strong></p><p>选好头像和名字后选择载具，每分钟自动出航。绿色是你，蓝色是队友。试航时可以互撞，出航时全部修复。驶过浮木能自动修补，每人可领一次。靠近后按 F 或手柄 X 标记给同伴。菜单不会暂停联机航程。</p>':'')+
     button('lowFx',world.reduced?'闪电与震动已减弱':'减弱闪电与震动','secondary glass')+
     button('soundOn',sound.enabled?'关闭声音':'开启声音','action secondary')+button('gotIt','知道了'));
   el('lowFx').onclick=()=>set('lowFx',world.calm()?'闪电与震动已减弱':'减弱闪电与震动');
@@ -386,8 +396,9 @@ function wire(){
   el('skip').onclick=()=>crew?.live?crew.back():end();
   el('pauseGame').onclick=pause;el('storm').onclick=adjust;el('beast').onclick=creatureControl;el('switchShip').onclick=switchShip;
   el('camera').onclick=()=>toast(world.wide()?'全景视角':'追船视角');
-  el('closePanel').onclick=closePanel;
-  el('layer').onclick=e=>{if(e.target===el('layer'))closePanel()};
+  const dismiss=()=>{if(!lab?.dismiss(panel))closePanel()};
+  el('closePanel').onclick=dismiss;
+  el('layer').onclick=e=>{if(e.target===el('layer'))dismiss()};
   addEventListener('keydown',e=>{
     if(e.altKey||e.ctrlKey||e.metaKey||view==='load'||starting||submitting)return;
     if(e.target.tagName==='INPUT'&&e.key!=='Escape')return;
@@ -400,7 +411,7 @@ function wire(){
     }
     if(e.code==='KeyM'&&!e.repeat){switchSound();return}
     if(panel){
-      if(e.code==='KeyP'&&!e.repeat)closePanel();
+      if(e.code==='KeyP'&&!e.repeat)dismiss();
       if(e.key==='Tab'){
         const all=[...el('layer').querySelectorAll('button,input')],first=all[0],last=all.at(-1);
         if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
@@ -409,6 +420,8 @@ function wire(){
       return;
     }
     if(view==='pick'){
+      if(e.code==='KeyR')world.center();
+      if(crew?.connecting)return;
       if(e.code==='ArrowRight'||e.code==='ArrowLeft'){
         e.preventDefault();shipCard(ships[(ships.indexOf(ship)+(e.code==='ArrowRight'?1:ships.length-1))%ships.length]);
       }
@@ -432,12 +445,14 @@ function wire(){
       if(e.code==='KeyR')world.center();
       if(e.code==='KeyK'&&free)creatureControl();
       if(e.code==='KeyF'&&crew?.live)crew.mark();
+      if(e.code==='KeyF'&&lab?.active)tap|=32;
     }
   });
   addEventListener('keyup',e=>keys.delete(e.code));
-  addEventListener('blur',()=>{clearInput();crew?.neutral()});
+  addEventListener('blur',()=>{clearInput();crew?.neutral();lab?.neutral()});
   document.addEventListener('visibilitychange',()=>{
     clearInput();lastTime=clock();
+    if(lab?.online){lab.neutral();if(document.hidden)sound.silent();return}
     if(crew?.live){crew.neutral();if(document.hidden)sound.silent();else crew.refresh();return}
     if(document.hidden){
       sound.silent();if(view==='play'&&!panel)pause();
@@ -470,7 +485,7 @@ function wire(){
   canvas.addEventListener('webglcontextrestored',()=>{world.resize();crew?.refresh();toast('画面已恢复')});
 }
 function readControls(){
-  let mask=tap|controller.mask(ship==='kayak'||isRider(ship));tap=0;
+  let mask=tap|controller.mask(lab?.active||ship==='kayak'||isRider(ship));tap=0;
   for(const key of keys)mask|=codes[key];
   for(const v of points.values())mask|=v;
   return mask;
@@ -500,6 +515,7 @@ function draw(t){
   if(document.hidden)return;
   const before=where();
   controller.poll(t,dt,before,!!state?.rig);
+  if(lab?.active){lab.frame(t,dt,!panel&&before==='play'?readControls():0);return}
   if(crew?.live){crew.frame(t,dt,!panel&&view==='play'?readControls():0);return}
   if(panel||where()!==before)return;
   if(view==='home'||view==='pick'||view==='result')rainView(t);
@@ -555,7 +571,7 @@ async function boot(){
   await new Promise(done=>setTimeout(done,Math.max(90,1670-(clock()-started))));
   progress(100,'航道就绪');
   await new Promise(done=>setTimeout(done,370));
-  stage='ready';home(ship);crew?.boot();requestAnimationFrame(loop);
+  stage='ready';home(ship);crew?.boot();lab?.boot();requestAnimationFrame(loop);
 }
 el('loadRetry').onclick=()=>location.reload();
 boot().catch(error=>{
@@ -564,11 +580,11 @@ boot().catch(error=>{
   set('percent','');visible('loadRetry');console.error(error);
 });
 if(__TEST_BUILD__)window.testSea={
-  crew:()=>crew?.info(),
+  crew:()=>crew?.info(),beta:()=>lab?.data(),betaStep:(n,m)=>lab?.step(n,m),
   pad:()=>controller.poll(clock(),1/60,where(),!!state?.rig),
   preset:(id,seed,force=10,monster=3)=>{free=!!force;level=force||5;monsters=monster;setRun(id,seed,null)},
   freeze:(b=true)=>{window.testSea.frozen=b},
-  orbit:(radians,tilt=0)=>world.drag(-radians/.006,tilt/.0035),
+  orbit:(radians,tilt=0)=>world.drag(-radians/.006,tilt/(view==='pick'?.005:.0035)),
   paint:(dt=1/60)=>{world.frame(dt,death);if(view==='play')hud(state,world.project)},
   capture:(seconds,mask=0)=>{
     const count=Math.round(seconds*60);

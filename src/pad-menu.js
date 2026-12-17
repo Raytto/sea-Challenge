@@ -24,8 +24,8 @@ export function padMenu(ctx){
     let groups;
     switch(mode){
       case 'gate':groups=[one('enterSea'),row('#tabs button'),one('boardReload'),row('#tools button')];break;
-      case 'home':groups=[one('crewGate'),one('challenge'),one('experience'),row('#tabs button'),one('rankScope'),one('boardReload'),row('#tools button')];break;
-      case 'crewProfile':groups=[row('#figurehead button'),one('crewName'),one('invite'),one('joinSea'),one('joinAnother')];break;
+      case 'home':groups=[one('experience'),one('challenge'),one('crewGate'),row('#betaModes button'),row('#tabs button'),one('rankScope'),one('boardReload'),row('#tools button')];break;
+      case 'crewProfile':groups=[row('#figurehead button'),one('crewName'),one('saveProfile'),one('forgetProfile')];break;
       case 'crewResult':groups=[row('#crewButtons button'),one('postCoop'),row('#bothRanks button')];break;
       case 'lost':groups=[one('lostAgain'),one('lostHome')];break;
       case 'watch':groups=[one('watchExit'),one('overhead'),...row('#shipRoll button').map(n=>[n])];break;
@@ -57,8 +57,8 @@ export function padMenu(ctx){
     };
     const msg=tips[mode]??'方向键选择　　A 确认　　B 返回　　右摇杆滚动';
     visible('padHint',!!msg);set('padHint',msg);
-    const map={gate:'enterSea',home:'challenge',pick:'launch',result:'retry',pause:'continue',storm:'waveScale',beast:'creatureScale',switch:'switchNow',manual:'gotIt'};
-    pick(mode==='home'&&el('crewGate')||el(map[mode])||rows()[0]?.[0]);
+    const map={gate:'enterSea',home:'experience',pick:'launch',result:'retry',pause:'continue',storm:'waveScale',beast:'creatureScale',switch:'switchNow',manual:'gotIt'};
+    pick(el(map[mode])||rows()[0]?.[0]);
   }
   function point(id){pick(el(id))}
   function multiple(container,step){
@@ -113,7 +113,7 @@ export function padMenu(ctx){
     if(act==='accept'){
       if(!alive(focus))start();
       if(!focus)return;
-      if(focus.id==='crewName'||focus.id==='invite')return ctx.editCrew(focus.id);
+      if(focus.id==='crewName')return ctx.editCrew(focus.id);
       if(focus.id==='name')return ctx.nickname();
       if(focus.id==='waveScale')return el('applySea').click();
       if(focus.id==='creatureScale')return el('applyCreature').click();
@@ -144,7 +144,7 @@ export function namePad(open,finish,field=el('name'),title='填写昵称'){
       if(c==='删除')b.id='eraseOne';
       if(c==='完成')b.id='chooseName';
       b.onclick=()=>{
-        if(c==='完成'){if(!name.trim()&&field.id!=='invite')return;field.value=name;finish();return}
+        if(c==='完成'){if(!name.trim())return;field.value=name;finish();return}
         if(c==='删除')name=[...name].slice(0,-1).join('');
         else if(c==='清空')name='';
         else if([...name].length<12)name+=c;

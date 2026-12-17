@@ -19,7 +19,7 @@ function card(r,peers,mine){
   const tie=peers&&r.rank&&peers.some(other=>other!==r&&r.rank===other.rank);
   who.textContent=peers?displayUser(r,peers):r.displayName;
   who.title=who.textContent;
-  const type=peers?SHIPS[r.ship].name+' · '+(flag[r.status]||'')+(tie?' · 并列':''):r.source==='classic'?'经典':'合作';
+  const type=peers?SHIPS[r.ship].name+' · '+(flag[r.status]||'')+(tie?' · 并列':''):r.source==='classic'?'经典':'多人';
   detail.textContent=(mine?'我 · ':'')+type+(r.estimated?' · 预计':'');
   name.append(who,detail);
   value.textContent=duration(r.survivalTicks);
@@ -58,7 +58,7 @@ export function scorePanel(ctx){
       if(!people.length)set('globalList','暂无公开航次');
     }
     const me=data.me;
-    set('globalPlace',(scope==='all'?'全部规则':'合作同规则')+' · '+(me?(me.estimated?'预计':'当前')+'第 '+me.rank+' 名':'等待本船记录'));
+    set('globalPlace',(scope==='all'?'全部规则':'多人同规则')+' · '+(me?(me.estimated?'预计':'当前')+'第 '+me.rank+' 名':'等待本船记录'));
     if(me){persisted=true;if(!me.estimated)published=true}
     hint();
   }
@@ -83,7 +83,7 @@ export function scorePanel(ctx){
     }catch{
       if(id!==remote)return;
       if(!version)set('globalList',persisted?'暂时无法读取，稍后重试':'正在读取本次航程…');
-      set('globalPlace',scope==='all'?'全服排名暂不可用':'合作排名暂不可用');
+      set('globalPlace',scope==='all'?'全服排名暂不可用':'多人排名暂不可用');
     }
   }
   async function publish(){
@@ -121,7 +121,7 @@ export function scorePanel(ctx){
     stop();version='';voyage=result;auth=ticket;
     persisted=!!result.saved;published=false;busy=false;request='';scope='all';postError='';
     visible('harbor');el('logbook').scrollTop=0;visible('crewFilm',ctx.canReview());
-    set('crewShip','合作挑战　/　'+SHIPS[result.ship].name);
+    set('crewShip','多人挑战　/　'+SHIPS[result.ship].name);
     set('crewReason',result.reason||'航程结束');
     set('survived',duration(result.survivalTicks));
     const skill=result.ship==='swim'?'短潜':result.ship==='surf'?'稳住重心':result.ship==='panel'?'抓牢板沿':'压舱';

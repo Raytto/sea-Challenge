@@ -24,6 +24,11 @@ db.exec(`
   PRAGMA trusted_schema=OFF;
   PRAGMA journal_mode=WAL;
   PRAGMA synchronous=FULL;
+  CREATE TABLE IF NOT EXISTS sailors (
+    browser_hash TEXT PRIMARY KEY, name TEXT NOT NULL, avatar INTEGER NOT NULL CHECK(avatar BETWEEN 1 AND 3),
+    version INTEGER NOT NULL CHECK(version=1), expires INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS sailors_expiry ON sailors(expires);
   CREATE TABLE IF NOT EXISTS matches (
     match_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, rules TEXT NOT NULL, seed INTEGER NOT NULL,
     players INTEGER NOT NULL CHECK(players BETWEEN 1 AND 30), fingerprint TEXT NOT NULL,
@@ -298,7 +303,28 @@ function review({ matchId, tick, events }, now) {
   }
 }
 
+// Only a digest reaches SQLite. Identity changes never rewrite a seat or
+// reveal the browser that saved the name to other people on that voyage.
+const findSailor = db.prepare(`SELECT name AS displayName, avatar AS avatarId, version AS avatarSetVersion
+  FROM sailors WHERE browser_hash=? AND expires>?`);
+const pruneSailors = db.prepare('DELETE FROM sailors WHERE expires<=?');
+pruneSailors.run(started);
+function saveSailor({ key, profile, ttl }, now) {
+  pruneSailors.run(now);
+  if (!profile) {
+    db.prepare('DELETE FROM sailors WHERE browser_hash=?').run(key);
+    return null;
+  }
+  db.prepare(`INSERT INTO sailors(browser_hash,name,avatar,version,expires) VALUES(?,?,?,?,?)
+    ON CONFLICT(browser_hash) DO UPDATE SET name=excluded.name,avatar=excluded.avatar,
+      version=excluded.version,expires=excluded.expires`)
+    .run(key, profile.displayName, profile.avatarId, profile.avatarSetVersion, now + ttl);
+  return findSailor.get(key, now);
+}
+
 const handlers = {
+  sailor: ({ key }, now) => findSailor.get(key, now) ?? null,
+  saveSailor: (data, now) => write(() => saveSailor(data, now)),
   begin: (data, now) => write(() => begin(data, now)),
   seal: (data, now) => write(() => seal(data, now)),
   soloPermit,

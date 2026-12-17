@@ -7,7 +7,8 @@ import {dirname,resolve} from 'node:path';
 import {isIP} from 'node:net';
 import {mkdirSync} from 'node:fs';
 import {performance,monitorEventLoopDelay} from 'node:perf_hooks';
-import {Lobby} from './server/coop-lobby.mjs';
+import {Lobby,sailorProfile} from './server/coop-lobby.mjs';
+import {reefHost} from './server/reef.mjs';
 import {Replicator} from './server/coop-net.mjs';
 import {CoopError,openCoopStore} from './server/coop-store.mjs';
 import {SoloVerifier} from './server/coop-solo.mjs';
@@ -92,6 +93,13 @@ export async function createCoopServer({
     stats.byType[type]=(stats.byType[type]||0)+size;stats.frames[type]=(stats.frames[type]||0)+1;
     ws.send(bytes);return true;
   }
+  const trials=reefHost({send:sendSocket,now,blocked,resolve:key=>store.sailor(key),rate:limit});
+  function browserProfile(req){
+    const tls=browserOrigin(req,origin).startsWith('https://');
+    const prefix=(tls?'__Host-':'')+'sea-sailor=';
+    const token=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(prefix))?.slice(prefix.length);
+    return {tls,prefix,key:token&&/^[\w-]{32}$/.test(token)?token:null};
+  }
   const push=(s,msg,type,optional)=>{
     const ws=members.get(s)?.ws;
     const sent=sendSocket(ws,msg,type,optional);
@@ -105,6 +113,7 @@ export async function createCoopServer({
   function pump(t=now()){
     const started=performance.now();
     const v=lobby.advance(t);
+    trials.step(t);
     if(v?.steps)onCycle?.(performance.now()-started,v);
     if(v?.backlog>2){
       stats.late++;
@@ -165,7 +174,7 @@ export async function createCoopServer({
       const t=now();
       pump(t);
       if(t-last>=225){sweep(t);last=t}
-      const simulating=lobby.rooms.size>(lobby.waiting?.localTrial?1:0);
+      const simulating=trials.count||lobby.rooms.size>(lobby.waiting?.localTrial?1:0);
       clock=setTimeout(drive,simulating?5:35);
     };
     clock=setTimeout(drive,5);
@@ -196,13 +205,13 @@ export async function createCoopServer({
     need(data.version===VERSION&&data.rules===coopRules,'RULES_MISMATCH',409,'规则已更新，请刷新后再加入');
     const id=keyOf(req);
     let p=sessions.get(id);
-    const canonical=JSON.stringify([data.requestId,data.ship,data.displayName,data.avatarId,data.avatarSetVersion,data.roomCode]);
+    const canonical=JSON.stringify([data.requestId,data.ship,data.displayName,data.avatarId,data.avatarSetVersion]);
     if(p){
       need(p.payload===canonical,'CONFLICT',409,'请确认原航次后再试');
       need(p.session.state==='PENDING','ALREADY_ADMITTED',409,'请重新连接原航次');
     }else{
       need(sessions.size<2500&&gateway.clients.size<1200,'BUSY',503,'当前合作海域繁忙，请稍候');
-      need(!blocked(),'MAINTENANCE',503,'合作大厅维护中，经典挑战可以正常游玩');
+      need(!blocked(),'MAINTENANCE',503,'多人挑战维护中，经典模式可以正常游玩');
       // Request ids are not credentials. Same nonce from another tab may
       // never authorize a seat belonging to somebody else.
       need(typeof data.requestId==='string'&&/^[\w-]{8,64}$/.test(data.requestId));
@@ -256,8 +265,28 @@ export async function createCoopServer({
       }
       checkRate(req,post?2:1);
       need(post||req.method==='GET','METHOD',405);
+      if(pathId==='profile'||pathId==='profile/forget'){
+        const clear=pathId==='profile/forget',ttl=180*86400;
+        need(!query.size&&(!clear||post));
+        // Only local HTTP development uses an unprefixed cookie. The live
+        // site uses an HTTPS host-only cookie inaccessible to JavaScript.
+        const {tls,prefix,key}=browserProfile(req);
+        if(!post){
+          json(res,200,{profile:key?await store.sailor(key):null});return;
+        }
+        need(source===browserOrigin(req,origin),'ORIGIN',403,'请从游戏页面更改资料');
+        checkRate(req,24);
+        const fields=await body(req,clear?[]:['displayName','avatarId','avatarSetVersion']);
+        const data=clear?null:sailorProfile(fields);
+        const id=key||random();
+        const profile=await store.saveSailor(id,data,ttl*1000);
+        if(res.destroyed)return;
+        res.setHeader('Set-Cookie',prefix+(clear?'':id)+'; Path=/; Max-Age='+(clear?0:ttl)+
+          '; HttpOnly; SameSite=Strict'+(tls?'; Secure':''));
+        json(res,200,{profile});return;
+      }
       if(pathId==='join'&&post){
-        const data=await body(req,['requestId','rules','version','displayName','avatarId','avatarSetVersion','roomCode','ship']);
+        const data=await body(req,['requestId','rules','version','displayName','avatarId','avatarSetVersion','ship']);
         const t=now();pump(t);
         json(res,200,requestJoin(req,data,t));return;
       }
@@ -329,10 +358,11 @@ export async function createCoopServer({
   const server=createServer({requestTimeout:9000,headersTimeout:8000,maxHeaderSize:8192},http);
   server.on('upgrade',(req,socket,head)=>{
     try{
-      need(!stopping&&req.url==='/coop/v1/live'&&req.method==='GET'&&gateway.clients.size<1200);
+      const pearl=req.url==='/coop/v1/reef';
+      need(!stopping&&(pearl||req.url==='/coop/v1/live')&&req.method==='GET'&&gateway.clients.size<1200);
       need(req.headers.origin===browserOrigin(req,origin));
       checkRate(req,2);
-      gateway.handleUpgrade(req,socket,head,ws=>gateway.emit('connection',ws,req));
+      gateway.handleUpgrade(req,socket,head,ws=>pearl?trials.accept(ws,browserProfile(req).key):gateway.emit('connection',ws,req));
     }catch{socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')}
   });
   gateway.on('connection',ws=>{
@@ -421,6 +451,7 @@ export async function createCoopServer({
     let live=0;
     for(const {session:s} of sessions.values())if(s.state==='PENDING'||lobby.sessions.has(s))live++;
     return {...stats,net:{...net.traffic,peers:[...net.traffic.peers]},rooms:lobby.rooms.size,
+      reefMatches:trials.count,reefWaiting:trials.waiting,
       sockets:gateway.clients.size,sessions:live,retained:sessions.size-live,queue:lobby.queue.length,
       soloPending:store.soloPending,soloVerifying:solo.jobs.size,soloReplays:solo.replays,
       rss:mem.rss,heap:mem.heapUsed,loop99:trace.percentile(99)/1e6,gate:blocked(),storageErrors:lobby.storageErrors,reviewErrors:lobby.reviewErrors};

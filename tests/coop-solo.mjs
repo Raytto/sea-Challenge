@@ -85,7 +85,7 @@ test('default single trial has no physical steps, and switching 1 → 2 → 1 re
   await until(() => a.problem === 'NOT_DRIVING');
   const b = await open(2, 'yacht');
   await until(() => a.status.localTrial === false);
-  assert.equal(a.status.roomCode, first.roomCode);
+  assert.equal(a.status.roomId, first.roomId);
   assert.equal(a.status.startInMs, 1000);
   assert.equal(a.status.total, 2);
   assert.ok(a.status.lifeId > first.lifeId && a.status.phaseEpoch > first.phaseEpoch);
@@ -102,7 +102,7 @@ test('default single trial has no physical steps, and switching 1 → 2 → 1 re
   await b.leave();
   await until(() => a.status.localTrial);
   assert.equal(a.status.startInMs, 900);
-  assert.equal(a.status.roomCode, together.roomCode);
+  assert.equal(a.status.roomId, together.roomId);
   assert.ok(a.status.phaseEpoch > together.phaseEpoch);
   assert.equal(room.seats.get(1).sim, null);
   assert.equal(app.net.frames.has(room), false);

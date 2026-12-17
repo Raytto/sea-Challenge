@@ -488,3 +488,12 @@ test('driver and picker frame the moving limbs without changing any existing hul
     }
   }
 });
+
+test('small parties keep full blue teammate names on the edge, with compact fallback under crowding',()=>{
+  const area={x:0,y:0,w:1280,h:720};
+  const item={x:0,y:260,width:139,edge:true,fullName:true};
+  const p=positionPlate(item,area,[]);
+  assert.ok(!p.mini&&p.w===item.width&&p.x>=0);
+  assert.equal(positionPlate({...item,fullName:false},area,[]).mini,true);
+  assert.equal(positionPlate(item,{...area,w:125},[]).mini,true);
+});

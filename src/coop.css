@@ -1,7 +1,19 @@
+:root{--me:#7af5b0;--mate:#86c5ff}
+.captain{display:inline-flex;align-items:center;gap:8px;font-weight:700;white-space:nowrap;border:1px solid #73e7af57;background:linear-gradient(110deg,#0b302cdb,#081722f5);box-shadow:0 3px 13px #01071050;border-radius:32px;color:var(--me);line-height:1.4;letter-spacing:.025em}
+.captain svg,.vignette svg,.crewRow svg,#shipRoll svg{border-radius:50%;box-shadow:0 0 0 1px currentColor;flex:none}
+.captain bdi{overflow:hidden;text-overflow:ellipsis}
+#sailorMenu{height:44px;padding:4px 15px 4px 6px;max-width:min(280px,48vw);font-size:15px}
+#sailorMenu:after{content:'';width:6px;height:6px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);margin-left:3px}
+#sailorMenu:hover{background:#124037;border-color:#76edb9cc}
+#selfPlate{position:fixed;z-index:3;top:max(55px,calc(env(safe-area-inset-top) + 37px));left:var(--edge);pointer-events:none;padding:4px 13px 4px 5px;font-size:14px;max-width:min(255px,30vw)}
+body[data-view=pick] #selfPlate{left:calc(var(--edge) + 106px);top:max(24px,env(safe-area-inset-top));max-width:min(265px,39vw)}
+body[data-view=crewFilm] #selfPlate{top:var(--edge)}
+.vignette,.crewRow.mine span,.crewRow.mine svg{color:var(--me)}
+#shipRoll span,#shipRoll svg,.crewRow:not(.mine) span,.crewRow:not(.mine) svg{color:var(--mate)}
 #modes{gap:10px}
 #crewGate i{width:27px;height:27px}
 #crewGate strong{display:flex;align-items:center;gap:15px}
-#crewGate strong:after{content:'1–30 人';font:600 12px var(--cn);border:1px solid #31160261;padding:2px 6px;border-radius:4px;letter-spacing:.03em}
+#crewGate strong:after{content:'1–30 人';font:600 12px var(--cn);color:#9ddcfa;border:1px solid #77bade5c;padding:2px 6px;border-radius:4px;letter-spacing:.03em}
 #rankScope{font-size:12px;white-space:nowrap;padding:4px;color:#92eff0;min-height:26px}
 .row .homeName{display:flex;align-items:center;gap:6px;min-width:0}
 .homeName svg,.crewRow svg,#shipRoll svg,.vignette svg{flex:none}
@@ -22,9 +34,9 @@
 #joinError{color:#ffb17e;font-size:13px;line-height:1.5}
 #voyageBar,#deckWatch{position:fixed;inset:0;z-index:3;pointer-events:none;text-shadow:0 2px 7px #001125}
 #voyageBar button,#deckWatch button,#manifest{pointer-events:auto}
-#crewCount,#crewCode,#timber,#trialClock,.watchHelp,#signal,.lookout,#manifest,#crewPlayback{position:absolute;border:1px solid #a4dff633;border-radius:6px;background:#041525c9;color:#e9f5fa;backdrop-filter:blur(9px)}
+#crewCount,#timber,#trialClock,.watchHelp,#signal,.lookout,#manifest,#crewPlayback{position:absolute;border:1px solid #a4dff633;border-radius:6px;background:#041525c9;color:#e9f5fa;backdrop-filter:blur(9px)}
 #crewCount{top:var(--edge);right:calc(var(--edge) + 126px);padding:10px 14px;font-weight:bold;font-size:15px;font-variant-numeric:tabular-nums}
-#crewCode,#timber{left:var(--edge);top:calc(var(--edge) + 61px);padding:8px 12px;font-size:13px;letter-spacing:.04em}
+#timber{left:var(--edge);top:max(101px,calc(env(safe-area-inset-top) + 83px));padding:8px 12px;font-size:13px;letter-spacing:.04em}
 #timber{color:#a4f7e7;max-width:34vw}
 #trialClock,#signal,.watchHelp,#crewPlayback{left:50%;transform:translateX(-50%);text-align:center}
 #trialClock{top:var(--edge);padding:10px 19px;letter-spacing:.08em;font-size:14px}
@@ -78,7 +90,11 @@
  #bothRanks{grid-template-columns:1fr;gap:12px}
  #bothRanks .crewList{min-height:0;max-height:26vh}
  #crewCount{top:74px;right:var(--edge);padding:6px 9px;font-size:12px}
- #timber,#crewCode{font-size:12px;padding:6px 8px}
+ #sailorMenu{height:38px;font-size:13px;max-width:calc(90vw - 138px);padding-right:11px}
+ #sailorMenu svg{width:26px;height:26px}
+ #selfPlate{top:60px;max-width:35vw;left:12px;font-size:12px}
+ #selfPlate svg{width:22px;height:22px}
+ #timber{font-size:12px;padding:6px 8px}
  #manifest{top:auto;bottom:var(--edge);max-height:31vh;width:min(200px,43vw)}
  .watchHelp{display:none}
  #trialClock{top:max(10px,env(safe-area-inset-top));width:max-content;font-size:12px;padding:5px 9px}
@@ -91,11 +107,13 @@
 }
 @media(max-width:570px){
  #timber{top:calc(116px + env(safe-area-inset-top));max-width:56vw}
- #crewCode,#crewCount{top:calc(74px + env(safe-area-inset-top))}
+ #crewCount{top:calc(74px + env(safe-area-inset-top))}
+ #selfPlate{top:calc(73px + env(safe-area-inset-top));max-width:52vw}
+ body[data-view=pick] #selfPlate{max-width:calc(92vw - 115px)}
 }
 @media(max-width:375px){
  #trialClock{padding:5px;letter-spacing:0}
  #trialClock small{display:none}
  #trialClock b{display:block}
- #crewCode{font-size:11px}
+ #selfPlate{font-size:11px}
 }

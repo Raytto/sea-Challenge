@@ -1,6 +1,6 @@
-# 克苏鲁冲浪模拟器 · 生存榜与合作挑战接口
+# 克苏鲁冲浪模拟器 · 生存榜与多人挑战接口
 
-经典挑战和只有一席的合作正式局由浏览器运行，结束时服务端使用预发凭证、种子和操作记录重放核对。两席及以上的合作局由服务端运行整局，结算后只接受发布意愿。服务器按实际存活的模拟帧数排名，每秒 60 帧。同船成绩按时长降序排列，时长相同时先提交者在前，精确到同一毫秒则按航次创建顺序排列。昵称可以重复。体验模式不上榜。
+经典模式和只有一席的合作正式局由浏览器运行，结束时服务端使用预发凭证、种子和操作记录重放核对。两席及以上的合作局由服务端运行整局，结算后只接受发布意愿。服务器按实际存活的模拟帧数排名，每秒 60 帧。同船成绩按时长降序排列，时长相同时先提交者在前，精确到同一毫秒则按航次创建顺序排列。昵称可以重复。体验模式不上榜。
 
 ## 经典服务
 
@@ -57,7 +57,10 @@ DELETE FROM runs WHERE id = ? AND token_hash = ? AND ship = ? AND name = ? AND t
 | 方法与路径 | 输入与身份 | 成功结果 |
 | --- | --- | --- |
 | GET health | 无 | ok、rules、version、accepting。维护时 accepting 为 false |
-| POST join | 航次密钥，requestId、version、rules、ship、avatarId、avatarSetVersion、displayName、可选 roomCode | 一次性 ticket、epoch、expiresInMs、rules、version、resuming。接通 WebSocket 后分配资格 |
+| GET profile | 同浏览器 Cookie | profile 或 null |
+| POST profile | 同源，displayName、avatarId、avatarSetVersion | 保存资料，返回规范化的 profile，设置 180 天有效的浏览器标识 |
+| POST profile/forget | 同源，空对象 | 清除本浏览器的资料与标识，已发布的成绩保持不变 |
+| POST join | 航次密钥，requestId、version、rules、ship、avatarId、avatarSetVersion、displayName | 一次性 ticket、epoch、expiresInMs、rules、version、resuming。接通 WebSocket 后分配资格 |
 | POST resume | 原密钥，requestId、version、rules、epoch | 原席位的短效握手票。上个连接失效 |
 | GET queue/me | 航次密钥 | 当前状态、批次和排队信息 |
 | POST queue/cancel | 航次密钥，epoch、queueId、generation、requestId | 只取消指定排队资格，已入场需先重新确认状态 |
@@ -69,9 +72,11 @@ DELETE FROM runs WHERE id = ? AND token_hash = ? AND ship = ? AND name = ? AND t
 
 - 航次密钥由浏览器生成 32 个随机字节，用小写十六进制串放入 `Authorization: Bearer …`。结果凭证由服务端私发，放入 `X-Voyage`。密钥、票和结果凭证均不得出现在网址、公开包、日志或截图里。在线版只在当前标签页的 sessionStorage 暂存恢复信息，两小时后客户端忽略。离线版不访问这些接口。
 - 浏览器按操作生成独立的 64 字符随机 requestId。通信中断先查状态，发布结果未知时沿用同一请求编号和 scope。成绩按场次与席位做唯一约束，客户端不能指定分数、死亡时间、身份或名次。
-- 头像版本 1，编号 1 到 3 分别是狗、猫和熊猫。用户名沿用经典昵称限制，允许重名，名单用席位区分。房间码为六位十六进制，只能加入当前尚有名额的试航批次。房间码不授予驾驶权。
+- 头像版本 1，编号 1 到 3 分别是狗、猫和熊猫。用户名沿用经典昵称限制，允许重名，名单用席位区分。按照当前试航的发船周期和空位自动分配。
 - `scope=all` 合并经典与合作公开成绩，`scope=rules` 只查当前合作规则。单列经典用原 `/api/board`。榜单只在同一种载具内排序。结算可查未发布的预计名次，历史公开名单始终排除未发布结果。
 - 失败响应含 code 和 message。身份无效或来源非法时中止，规则不兼容刷新页面，排队冲突先同步状态。限流及维护时延后重试。无法持久化时不显示发布成功。
+
+资料表 sailors 使用随机浏览器标识的 SHA-256 散列查找。线上 Cookie 为 __Host-sea-sailor，Secure、HttpOnly、SameSite=Strict、Path=/。只用于记住头像和昵称，不代替账号认证。清除 Cookie、切换浏览器或过期后需要重新填写。
 
 ### 一人出航
 
@@ -92,3 +97,9 @@ DELETE FROM runs WHERE id = ? AND token_hash = ? AND ship = ? AND name = ? AND t
 | 本船附加 | 96 字节，供本地校正。30 艘全员帧为 1056 字节（驾驶）或 992 字节（看台），不含传输开销 |
 
 状态帧用 `src/coop-wire.js` 读写。初始、开航、重生、重连按当前阶段同步。关键事件和基线用有序 JSON，携带公共步和版本，旧帧、旧生命输入及旧阶段事件不得回填。网络异常时请求新基线，重连按最后确认后的 30 秒判定资格。具体规则、备份恢复和测试见[合作说明](docs/cooperation.md)。
+
+### 深海夺珠 Beta
+
+同源 WebSocket `/coop/v1/reef` 仅接受有已保存资料的浏览器。每个浏览器标识最多一席。首人最多等 15 秒，第二人加入后倒数 5 秒，最多 6 人。没有同伴时发送 practice 并关闭。匹配后用 start 指定座位、种子和名单。
+
+开赛后客户端只发 0–31 的十进制文本输入掩码，W/S/A/D/空格占五位。服务器 60 Hz 计算移动、捡珠、碰撞、触须和入账，约 12 Hz 发送 frame，最后一帧 done=true。结算只告知当局成员，不写正式成绩。客户端本地连续绘制海面，按速度和时间修正位置。中途离开视为放弃，不保留重连资格。仅剩一人时服务器发送 local 和完整局面，客户端按原时间独自继续。监控计数 reefWaiting 与 reefMatches 分别反映等候人数和进行中的比赛数。

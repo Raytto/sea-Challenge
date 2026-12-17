@@ -1,7 +1,6 @@
 import {hud,el,set,visible,conditionReport,configureHud,icon,label} from './navigation.js';
-import {validateName} from './leader.js';
-import {namePad} from './pad-menu.js';
-import {avatar,avatarLabel} from './coop-avatar.js';
+import {sailorCard} from './sailor.js';
+import {avatar} from './coop-avatar.js';
 import {scorePanel,displayUser} from './coop-score.js';
 import {linkSea,remembered,coopRequest} from './coop-link.js';
 import {LocalPilot} from './coop-local.js';
@@ -16,103 +15,60 @@ const action=(id,text,cls='primary action')=>'<button id="'+id+'" class="'+cls+'
 
 export function createCoop(ctx){
   const {dialog,world,sound,toast,clear,close}=ctx;
-  let pick=false,activeSea=false,profile={avatarId:0,displayName:'',roomCode:''},connecting=false;
+  let pick=false,activeSea=false,entrant,connecting=false;
+  const sailor=sailorCard(ctx,select);
   let passage=new Passage(),pilot,status,roster=[],scene='',events=[],focus=0;
-  let readyAt=0,alive=0,total=0,expected=0,phase='',restartAt=0,lastSupply,film,death=0,stored,room,err;
+  let readyAt=0,alive=0,total=0,expected=0,phase='',restartAt=0,lastSupply,film,death=0,stored,room;
   let delivery=null,checkpointAt=0;
   let tick0=0,result,settled=false,watching=false,flash=0;
   const wire=linkSea({baseline,batch,message,failed,link});
   const table=scorePanel({canWatch:()=>wire.ready&&!!pilot,canReview:()=>passage.ready,
     again:()=>exit(true),home:()=>exit(false),watch:startWatch,review});
   function hide(){
-    for(const id of ['voyageBar','deckWatch','signal','harbor','crewPlayback','lostSea'])visible(id,false);
+    for(const id of ['selfPlate','voyageBar','deckWatch','signal','harbor','crewPlayback','lostSea'])visible(id,false);
   }
   function reset(){
     delivery=null;wire.stop();hide();table.stop();world()?.coop(null);
     passage=new Passage();status=pilot=film=stored=result=null;room=phase=scene='';roster=[];events=[];
     settled=watching=connecting=activeSea=pick=false;tick0=focus=flash=death=restartAt=0;
-    err=null;sound.silent();clear();close();
+    entrant=null;sound.silent();clear();close();
   }
   function exit(again){
-    reset();profile.roomCode='';
-    if(again)select();
-    else ctx.home();
+    reset();ctx.home();
+    sailor.read();
+    if(again)sailor.open(true);
   }
-  function select(){
-    pick=true;ctx.pick(false,true);
-    set('chartOver','合作挑战　/　1–30 人');
-    set('mission','单人本地航行，第二人加入后同海试航。出航时按人数开局。');
-    el('launch').innerHTML='下一步 · 选择头像 '+icon('right');
+  function select(identity){
+    entrant=identity;pick=true;
+    ctx.pick(false,true);
+    set('chartOver','多人挑战　/　1–30 人');
+    set('mission','每分钟自动出航。试航时可以互撞，出发时全部修复。只有你时在本机航行。');
+    sailor.badge('selfPlate',entrant);
+    joining(false);
   }
-  function edit(){
-    const ship=ctx.ship();
-    dialog('crewProfile','加入合作挑战',
-      '<p class="stats">'+SHIPS[ship].name+'　·　先选择头像，再填写用户名</p>'+
-      '<div id="figurehead" role="group" aria-label="选择头像"></div>'+
-      '<div id="crewForm"><label>用户名<input id="crewName" autocomplete="off" maxlength="24" placeholder="1–12 字" disabled></label>'+
-      '<label>房间码（选填）<input id="invite" autocomplete="off" maxlength="6" placeholder="留空自动匹配" autocapitalize="characters"></label>'+
-      '<div class="vignette"><span id="previewFace"></span><b id="previewUser"></b></div>'+
-      '<small>头像和用户名会显示在船上方、观战画面和当局榜。是否发布到全服榜，完赛后由你决定。</small>'+
-      '<div id="joinError" role="alert" hidden></div></div>'+action('joinSea','加入挑战')+action('joinAnother','改为快速加入','flat action'));
-    visible('joinAnother',false);
-    const name=el('crewName'),code=el('invite');
-    name.value=profile.displayName;code.value=profile.roomCode;
-    function preview(){
-      profile.displayName=name.value;profile.roomCode=code.value.trim().toUpperCase();
-      set('previewUser',name.value.trim()||'你的船顶名牌');
-      el('joinSea').disabled=connecting||!profile.avatarId||!name.value.trim();
-    }
-    const choose=n=>{
-      profile.avatarId=n;name.disabled=!n;
-      el('previewFace').replaceChildren(avatar(n,27));
-      for(const b of el('figurehead').children)b.setAttribute('aria-pressed',+b.dataset.face===n);
-      preview();
-    };
-    for(const id of [1,2,3]){
-      const b=document.createElement('button');
-      b.dataset.face=id;b.id='face'+id;b.setAttribute('aria-label',avatarLabel(id));
-      b.append(avatar(id,58),avatarLabel(id));b.onclick=()=>choose(id);el('figurehead').append(b);
-    }
-    choose(profile.avatarId);name.oninput=code.oninput=preview;
-    for(const input of [name,code])input.onkeydown=e=>{
-      if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();el('joinSea').focus()}
-    };
-    el('joinAnother').onclick=()=>{code.value='';preview();join()};
-    el('joinSea').onclick=join;
-    if(err)showProblem(err);
+  function joining(busy){
+    connecting=busy;
+    for(const b of el('chart').querySelectorAll('button'))b.disabled=busy;
+    el('launch').innerHTML=busy?'正在匹配…':'加入试航 '+icon('right');
   }
-  function showProblem(e){
-    if(!el('joinError'))return;
-    set('joinError',e.message);visible('joinError');
-    visible('joinAnother',['ROOM_FULL','ROOM_STARTED'].includes(e.code));
-    el('joinError').scrollIntoView({block:'nearest'});
-  }
-  function padEdit(id){
-    const field=el(id);
-    namePad(dialog,()=>{
-      if(id==='crewName')profile.displayName=field.value;
-      else profile.roomCode=field.value.slice(0,6).toUpperCase();
-      edit();
-    },field,id==='crewName'?'填写用户名':'填写六位房间码');
+  function joinError(e){
+    if(!pick)return;
+    joining(false);
+    visible('signal',false);
+    set('launchError',e.message);visible('launchError');
+    el('launchError').scrollIntoView({block:'nearest'});
   }
   async function join(){
-    if(connecting)return;
-    let data;
-    try{
-      if(!profile.avatarId)throw Error('请先选择头像');
-      const displayName=validateName(profile.displayName);
-      if(profile.roomCode&&!/^[0-9A-F]{6}$/.test(profile.roomCode))throw Error('请输入 6 位房间码');
-      data={...profile,displayName,ship:ctx.ship(),avatarSetVersion:1};
-    }catch(e){showProblem(e);return}
-    err=null;connecting=true;hide();visible('joinError',false);visible('joinAnother',false);
-    set('joinSea','正在进入夜海…');el('joinSea').disabled=true;
-    for(const b of el('panel').querySelectorAll('input,button'))b.disabled=true;
-    try{await wire.start(data)}
-    catch(e){connecting=false;err=e;if(ctx.where()==='crewProfile')edit()}
+    if(connecting||!pick||!entrant)return;
+    joining(true);visible('launchError',false);
+    const {avatarId,avatarSetVersion,displayName}=entrant;
+    try{await wire.start({avatarId,avatarSetVersion,displayName,ship:ctx.ship()})}
+    catch(e){joinError(e)}
   }
-  function abortJoin(){
-    if(!connecting)return;
-    connecting=false;wire.stop();
+  function clearPick(){
+    if(!pick)return;
+    if(connecting)wire.stop();
+    joining(false);pick=false;hide();
   }
   function link(left){
     if(status?.localSolo){visible('signal',false);return}
@@ -120,9 +76,7 @@ export function createCoop(ctx){
     visible('signal');set('signal','连接中断，正在重连　·　保留 '+Math.ceil(left/1000)+' 秒');
   }
   async function failed(e,record){
-    if(!activeSea&&ctx.where()==='crewProfile'){
-      connecting=false;err=e;edit();return;
-    }
+    if(!activeSea&&pick){joinError(e);return}
     if(result&&e.code==='SERVICE_LOST'){showResult();return}
     if(record&&e.code!=='STALE_CONNECTION'){
       try{
@@ -144,7 +98,7 @@ export function createCoop(ctx){
     status=next;alive=next.alive??0;total=next.total??0;
     expected=clock()+(next.waitMs||0);readyAt=clock()+(next.startInMs||0);
     phase=next.state;
-    if(next.profile)profile={...profile,...next.profile,roomCode:''};
+    if(next.profile)entrant=next.profile;
   }
   function setRoster(list){
     const prior=roster;
@@ -171,7 +125,7 @@ export function createCoop(ctx){
   function watchUI(){
     ctx.show('watch');scene='watch';
     hide();visible('deckWatch');
-    set('watchTitle',result?'合作挑战　/　观战':'试航已满　/　排队观战');
+    set('watchTitle',result?'多人挑战　/　观战':'试航已满　/　排队观战');
     set('watchExit',result?'返回结算':'取消排队');
     el('watchExit').onclick=result?showResult:cancel;
     el('overhead').onclick=()=>follow(0);
@@ -180,6 +134,7 @@ export function createCoop(ctx){
     const oldPhase=phase,oldRoom=room,oldStatus=status;
     const previous=pilot;
     updateStatus(m.status);
+    if(pick)joining(false);
     activeSea=true;connecting=pick=false;room=m.roomId;
     const isQueue=phase==='QUEUED',playing=phase==='RUNNING',finished=phase==='FINISHED';
     const transitioning=oldRoom!==room||oldPhase!==phase;
@@ -210,15 +165,10 @@ export function createCoop(ctx){
     scene='sea';ctx.show('play');ctx.mount(pilot.s,false);
     sound.start();configureHud(pilot.s);
     visible('sandbox',false);visible('challengeId');visible('voyageBar');
-    visible('trialClock',!playing);visible('crewCode',!playing);
+    visible('trialClock',!playing);sailor.badge('selfPlate',entrant);
     visible('helmGuide',playing);visible('journey',playing);
-    set('modeName',playing?(status.localSolo?'单人':'合作'):'试航');
+    set('modeName',playing?(status.localSolo?'单人':'多人'):'试航');
     el('trialClock').querySelector('small').textContent=local?'本地试航，队友加入后同步':'试航可互撞，出航时全船修复';
-    set('crewCode','房间码　'+status.roomCode+'　复制');
-    el('crewCode').onclick=async()=>{
-      try{await navigator.clipboard.writeText(status.roomCode);toast('已复制房间码')}
-      catch{toast('房间码　'+status.roomCode)}
-    };
     if(playing&&transitioning&&!recovered){
       flash=world().reduced?0:.4;
       toast(total>1?'全船修复　·　'+total+' 人出航':'单人出航　·　本地计时，结束后核验');
@@ -326,7 +276,7 @@ export function createCoop(ctx){
     const initial=passage.sample(0);
     film={s:initial.s,t:0,rate:1};
     world().mount(film.s,false,true);sound.reset();sound.unlock();
-    visible('crewPlayback');set('crewSlow','原速');
+    sailor.badge('selfPlate',entrant);visible('crewPlayback');set('crewSlow','原速');
     el('crewFilmExit').onclick=showResult;
     el('crewSlow').onclick=()=>{film.rate=film.rate===1?.5:1;set('crewSlow',film.rate===1?'原速':'慢放 ×0.5')};
   }
@@ -349,7 +299,7 @@ export function createCoop(ctx){
     el('lowFx').onclick=()=>set('lowFx',world().calm()?'闪电与震动已减弱':'减弱闪电与震动');
     el('continue').onclick=close;el('how').onclick=ctx.manual;el('lookOptions').onclick=ctx.settings;
     el('abandon').onclick=()=>{
-      dialog('leave','退出合作挑战','<p>退出后不能继续本局，也不会记录本次生存时间。</p>'+
+      dialog('leave','退出多人挑战','<p>退出后不能继续本局，也不会记录本次生存时间。</p>'+
         action('stay','返回驾驶')+action('leaveNow','确认退出','flat action'));
       el('stay').onclick=close;el('leaveNow').onclick=cancel;
     };
@@ -418,7 +368,7 @@ export function createCoop(ctx){
       if(phase==='QUEUED'){
         const left=seconds(Math.max(0,Math.ceil((expected-t)/1000)));
         set('watchTime','排队第 '+status.position+' 位');
-        set('watchNote','预计 '+left+' 后进入下一房　·　'+roster.length+' 人试航');
+        set('watchNote','预计 '+left+' 后加入下一轮　·　'+roster.length+' 人试航');
       }else{
         set('watchTime',alive+' / '+total+'　在航');set('watchNote','跟随同伴继续航行');
       }
@@ -535,12 +485,13 @@ export function createCoop(ctx){
   function boot(){
     addEventListener('pagehide',checkpoint);
     document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint()});
-    el('crewGate').onclick=select;el('timber').onclick=mark;
+    el('crewGate').onclick=()=>sailor.open(true);el('timber').onclick=mark;
     const restoreRecord=remembered();
     if(restoreRecord){ctx.enter();restore()}
+    sailor.boot();
   }
-  return {boot,frame,select,edit,back,abortJoin,pause,padEdit,mark,
-    clearPick(){pick=false;abortJoin()},
+  return {boot,frame,join,back,pause,identity:sailor.open,badge:sailor.badge,padEdit:sailor.padEdit,mark,clearPick,
+    get saving(){return sailor.saving},get connecting(){return connecting},
     neutral(){if(activeSea&&pilot)wire.steer(0,pilot.s.tick)},
     refresh(){if(scene==='result')table.refresh();else if(scene==='sea'||scene==='watch')wire.baseline()},
     get live(){return activeSea},get choosing(){return pick},get scene(){return scene},

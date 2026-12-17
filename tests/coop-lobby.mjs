@@ -37,15 +37,15 @@ test('A01 first admission starts the minute, leaving preserves the window and lo
   const first = create();
   assert.equal(lobby.window, null);
   lobby.join(first);
-  const code = first.room.roomCode;
+  assert.ok(!('roomCode' in lobby.status(first)));
   travel(500);
   lobby.leave(first);
   assert.equal(lobby.rooms.size, 0);
   assert.equal(lobby.window.startAt, 60000);
-  const second = join({ roomCode: code.toLowerCase() });
+  const second = join();
   assert.equal(second.seat.seatId, 2);
   travel(59000);
-  const third = join({ roomCode: code });
+  const third = join();
   assert.equal(second.room, third.room);
   assert.equal(lobby.status(third).startInMs, 1000);
   lobby.leave(second);
@@ -53,7 +53,6 @@ test('A01 first admission starts the minute, leaving preserves the window and lo
   assert.equal(third.state, 'RUNNING');
   assert.equal(third.room.total, 1);
   assert.equal(third.room.world.tick, 0);
-  assert.throws(() => join({ roomCode: code }), { code: 'ROOM_STARTED' });
   assert.equal(lobby.waiting, null);
   third.seat.sim.health = 0;
   travel(60100);
@@ -100,7 +99,7 @@ test('A02/A18/A23 65 requests form 30+30+5 with immutable issued seats and one-m
   assert.equal(watching.seat, null);
   assert.equal(lobby.input(watching, control(first)), false);
   assert.equal(lobby.mark(watching, control(first, { id: 1 })), false);
-  assert.throws(() => join({ roomCode: first.room.roomCode }), { code: 'ROOM_FULL' });
+  assert.equal(lobby.status(first).total, 30);
   lobby.pause();
   assert.throws(() => join(), { code: 'MATCHING_PAUSED' });
   travel(45000);
@@ -442,7 +441,6 @@ test('A16/A21 invalid profiles and old clients consume nothing, normalized dupli
   assert.throws(() => join({ ship: 'sail' }), { code: 'PROFILE_INVALID' });
   assert.throws(() => join({ rules: 'old' }), { code: 'RULES_MISMATCH' });
   assert.throws(() => join({ requestId: null }), { code: 'INVALID_REQUEST' });
-  assert.throws(() => join({ roomCode: '123' }), { code: 'ROOM_INVALID' });
   create({ displayName: '浪'.repeat(12) });
   assert.equal(lobby.sessions.size, 0);
   assert.equal(lobby.window, null);

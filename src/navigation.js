@@ -98,7 +98,7 @@ export function conditionReport(s){
 export function controlHints(s){
   const pad=document.body.dataset.source==='pad';
   const id=s?.id||document.querySelector('#boats [aria-pressed="true"]')?.dataset.ship;
-  set('dragTip',(pad?'右摇杆':'拖动')+'查看'+(id==='swim'?'泳姿':isBoard(id)?'板身':'船体'));
+  set('dragTip',(pad?'右摇杆':'拖动')+'查看'+(id==='swim'?'泳姿':isBoard(id)?'板身':'船体')+' · 可潜入水下'+(pad?'':' · R 回正'));
   set('enterText',pad?'按 A 开始':'点击屏幕开始');
   document.querySelector('#ballast kbd').textContent=pad?'A':'空格';
   orders(s,pad);
@@ -108,7 +108,7 @@ export function configureHud(s){
   const paddle=s.id==='kayak',canvas=s.id==='sail'||s.id==='galleon',swim=s.id==='swim';
   el('hud').classList.toggle('swimming',swim);
   visible('rideGauge',isRider(s.id));
-  set('modeName',s.level?'体验':'挑战');
+  set('modeName',s.level?'体验':'经典');
   set('shipName',SHIPS[s.id].name);
   visible('sandbox',!!s.level);visible('challengeId',!s.level);
   set('currentBoat',short[ships.indexOf(s.id)]+' · 换乘');

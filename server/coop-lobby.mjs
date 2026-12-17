@@ -24,6 +24,15 @@ const localWorld = (seed, waiting, tick = 0) => ({
 function fail(code, message, status = 409) {
   throw new CoopError(code, status, message);
 }
+// Both the remembered identity and the immutable name on a voyage use
+// the same public fields. A visitor cookie never identifies a boat.
+export function sailorProfile({ displayName, avatarId, avatarSetVersion }) {
+  if (avatarSetVersion !== 1 || ![1, 2, 3].includes(avatarId)) fail('PROFILE_INVALID', '请选择一个有效头像', 400);
+  try { displayName = normalizeName(displayName); }
+  catch { fail('PROFILE_INVALID', '名字限 1 至 12 字，首字请用文字或数字', 400); }
+  return { displayName, avatarId, avatarSetVersion };
+}
+
 function statusOf(seat) {
   if (seat.result) return seat.result.status;
   if (seat.respawnAt) return 'RESPAWNING';
@@ -83,19 +92,15 @@ export class Lobby {
 
   // An intent confers no place in line. The gateway keeps the caller's
   // requestId -> authenticated intent mapping. A public request ID is no key.
-  create({ rules, ship, displayName, avatarId, avatarSetVersion, requestId, roomCode = '' },
+  create({ rules, ship, requestId, ...identity },
     soloAuth = randomBytes(32).toString('hex')) {
     if (rules !== this.rules) fail('RULES_MISMATCH', '游戏规则已更新，请刷新后再加入');
     if (this.paused) fail('MATCHING_PAUSED', '新匹配暂时关闭，请稍后再试', 503);
     if (typeof requestId !== 'string' || !/^[\w.:-]{1,96}$/.test(requestId)) fail('INVALID_REQUEST', '请求编号无效', 400);
     if (!playable.includes(ship)) fail('PROFILE_INVALID', '请选择有效船型', 400);
-    if (avatarSetVersion !== 1 || ![1, 2, 3].includes(avatarId)) fail('PROFILE_INVALID', '请选择一个有效头像', 400);
-    try { displayName = normalizeName(displayName); }
-    catch { fail('PROFILE_INVALID', '用户名限 1 至 12 字，首字请用文字或数字', 400); }
-    if (typeof roomCode !== 'string' || (roomCode && !/^[0-9a-f]{6}$/i.test(roomCode))) fail('ROOM_INVALID', '房间码无效', 400);
-    const profile = Object.freeze({ ship, displayName, avatarId, avatarSetVersion });
+    const profile = Object.freeze({ ship, ...sailorProfile(identity) });
     const session = {
-      requestId, profile, soloAuth, roomCode: roomCode.toUpperCase(), resultToken: randomBytes(24).toString('base64url'),
+      requestId, profile, soloAuth, resultToken: randomBytes(24).toString('base64url'),
       state: 'PENDING', room: null, seat: null, queueId: null, generation: 0, position: 0, reserved: false,
       connectionEpoch: 1, connected: false, silent: false, lastConfirmedAt: 0, handshakeUntil: 0, error: null
     };
@@ -111,12 +116,6 @@ export class Lobby {
     }
     this.advance(now);
     if (this.paused) fail('MATCHING_PAUSED', '新匹配暂时关闭，请稍后再试', 503);
-    if (s.roomCode) {
-      if (this.window?.code !== s.roomCode || this.now >= this.window.startAt) {
-        fail('ROOM_STARTED', '朋友所在房间已出航或已结束，可选择快速加入下一房');
-      }
-      if (this.#full()) fail('ROOM_FULL', '朋友所在房间已满，可选择快速加入下一房');
-    }
     if (this.#full() && this.queue.length >= this.maxQueue) fail('QUEUE_FULL', '排队人数已达上限，请稍后再试', 503);
     if (!this.window) this.#open(this.now);
     s.generation = ++this.order;
@@ -132,7 +131,7 @@ export class Lobby {
 
   #open(at) {
     this.window = {
-      id: ++this.windowId, code: randomBytes(3).toString('hex').toUpperCase(),
+      id: ++this.windowId,
       startAt: at + this.waitMs, issued: 0, reserved: 0
     };
   }
@@ -142,12 +141,12 @@ export class Lobby {
   }
 
   #createRoom() {
-    const { code, startAt } = this.window;
+    const { startAt } = this.window;
     const roomId = randomUUID();
     const simAt = startAt - this.waitMs;
     const world = (this.localSingle ? localWorld : createWorld)(seed(), true, elapsedTicks(this.now - simAt));
     const room = {
-      roomId, roomCode: code, matchId: null, startAt, simAt, phase: 'WAITING', phaseEpoch: 1, world,
+      roomId, matchId: null, startAt, simAt, phase: 'WAITING', phaseEpoch: 1, world,
       localTrial: this.localSingle, localSolo: false,
       roomEventSeq: 0, rosterRevision: 0, watchGeneration: ++this.watchGeneration,
       seats: new Map(), total: 0, alive: 0, review: [], lastReview: 0
@@ -293,7 +292,7 @@ export class Lobby {
     }
     if (this.sessions.has(s) && expired(s, now)) this.#drop(s, true);
     if (s.error === 'QUEUE_EXPIRED') fail(s.error, '排队连接超时，请重新加入', 410);
-    if (s.error === 'WAITING_ENDED') fail(s.error, '原等候房已结束，请重新匹配', 410);
+    if (s.error === 'WAITING_ENDED') fail(s.error, '上一轮试航已结束，请重新匹配', 410);
     if (!this.sessions.has(s)) fail('RESUME_EXPIRED', '已退出本次挑战，请重新开始', 410);
   }
 
@@ -408,9 +407,9 @@ export class Lobby {
       };
     }
     if (!room) return base;
-    const { roomId, matchId, roomCode, phase, phaseEpoch, alive, total, roomEventSeq, rosterRevision } = room;
+    const { roomId, matchId, phase, phaseEpoch, alive, total, roomEventSeq, rosterRevision } = room;
     return {
-      ...base, roomId, matchId, roomCode, phase, phaseEpoch, alive, total, roomEventSeq, rosterRevision,
+      ...base, roomId, matchId, phase, phaseEpoch, alive, total, roomEventSeq, rosterRevision,
       localTrial: room.localTrial, localSolo: room.localSolo,
       seatId: seat.seatId, lifeId: seat.lifeId, tick: room.world.tick, status: statusOf(seat),
       startInMs: Math.max(0, Math.ceil(room.startAt - this.now)),
@@ -446,7 +445,7 @@ export class Lobby {
         s.state = 'EXPIRED';
         s.error = 'WAITING_ENDED';
         s.room = s.seat = null;
-        this.emit('session', s, { type: 'Error', code: s.error, message: '原等候房已结束，请重新匹配' });
+        this.emit('session', s, { type: 'Error', code: s.error, message: '上一轮试航已结束，请重新匹配' });
       }
       return;
     }

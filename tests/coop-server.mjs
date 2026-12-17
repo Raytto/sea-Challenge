@@ -40,6 +40,7 @@ test('A16 · opaque seat, version, input boundaries, foreign origin, epoch takeo
   const driver=peer(1,'speed'),foo=driver.profile;
   const join=x=>driver.call('join',{...foo,...x});
   await assert.rejects(join({rules:'previous'}),{status:409,code:'RULES_MISMATCH'});
+  await assert.rejects(join({roomCode:'123ABC'}),{status:400});
   await assert.rejects(join({avatarId:4}),{status:400,code:'PROFILE_INVALID'});
   await assert.rejects(join({displayName:'超过十二字的非法用户名称很长'}),{status:400});
   await assert.rejects(join({playerId:1,score:88}),{status:400});
@@ -60,7 +61,8 @@ test('A16 · opaque seat, version, input boundaries, foreign origin, epoch takeo
   await until(()=>s.lastReceivedSeq>0);
   advance(100);
   assert.equal(s.mask,1);
-  const second=peer(2,'yacht');second.profile.roomCode=driver.status.roomCode;
+  assert.ok(!('roomCode' in driver.status));
+  const second=peer(2,'yacht');
   await second.open();
   assert.equal(second.status.roomId,driver.status.roomId);
   assert.ok(!JSON.stringify(second.baseMessage).includes(driver.resultToken));

@@ -30,7 +30,7 @@ export function initBoard(ship){
   if(__ONLINE__){
     el('rankScope').onclick=()=>{
       scope=scope==='all'?'classic':scope==='classic'?'rules':'all';
-      set('rankScope',({all:'全历史',classic:'经典',rules:'合作'})[scope]+' ▾');
+      set('rankScope',({all:'全历史',classic:'经典',rules:'多人'})[scope]+' ▾');
       pending=false;shown='';refreshBoard();
     };
     document.addEventListener('visibilitychange',()=>{
@@ -88,7 +88,7 @@ export async function refreshBoard(ship=room){
       }
       if(__ONLINE__){
         const mid=row.children[1],text=document.createElement('em'),tag=document.createElement('small');
-        text.textContent=name;tag.textContent=r.source==='coop'?'合作':'经典';mid.className='homeName';
+        text.textContent=name;tag.textContent=r.source==='coop'?'多人':'经典';mid.className='homeName';
         mid.replaceChildren(avatar(r.avatarId||0,23,r.avatarSetVersion||0),text,tag);
       }
       return row;

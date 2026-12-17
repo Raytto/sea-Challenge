@@ -115,7 +115,7 @@ vec3 waterFog(vec3 dir){
   float fleck=texture2D(ripples,lens*vec2(1.63,.14)-vec2(.048,.021)*clockT,2.).b;
   float light=smoothstep(.44,.84,.71*shaft+.29*fleck);
   c+=vec3(.069,.24,.31)*light*smoothstep(-.57,.52,dir.y)*(.37+.83*halo);
-  return c*exp(-.026*min(dive,42.));
+  return c*vec3(.49,.53,.64)*exp(-.041*min(dive,42.));
 }
 // Evaluate air and water per ray. The little meniscus spans the near clip
 // plane, including the narrow strip with no surface triangles in front.
@@ -238,7 +238,7 @@ void main(){
     vec3 water=mix(silver,refracted*vec3(.74,1.03,1.15)+vec3(.014,.126,.16),opening);
     float lace=smoothstep(.61,.92,f+surf.z*.25+.17*wall);
     water+=vec3(.12,.26,.30)*lace+vec3(.034,.14,.16)*pow(1.-abs(facing-.688),16.);
-    vec3 underside=mix(sub,water,exp(-.033*dst-.012*dive));
+    vec3 underside=mix(sub,water*vec3(.45,.52,.63),exp(-.039*dst-.026*dive));
     if(port.z<0.){
       vec2 axis=vec2(sin(vessel.z),-cos(vessel.z));
       vec2 dp=p-vessel.xy;
@@ -246,7 +246,7 @@ void main(){
       float hull=length(vec2(beam,dot(dp,axis)/shape.y));
       opacity*=1.-.53*opening*(1.-smoothstep(.35,.72,hull))*exp(-.02*dst);
     }
-    gl_FragColor=vec4(underside+edge*vec3(.045,.175,.192),opacity);
+    gl_FragColor=vec4(underside+edge*vec3(.029,.113,.148),opacity);
     return;
   }
   vec3 ray=reflect(-eye,normal);
@@ -559,7 +559,7 @@ export function createOcean(scene,clouds,state,small,layer){
           float h=d.y+.19*(vapor-.48)+.031*(b.a-.46);
           float cloud=cloudPass(d,vapor);
           float bank=(1.-smoothstep(-.026,.136,h))*.75;
-          float cirrus=smoothstep(.372,.554,h+.101*(b.a-.46));
+          float cirrus=smoothstep(.441,.648,h+.101*(b.a-.46));
           float stratus=.34*(1.-smoothstep(.006,.086,abs(h-.192)))*smoothstep(.36,.73,b.a+.15*c.a);
           float density=clamp(.019*veil+bank+stratus*.65+cirrus*(.41+.75*vapor)+.053*(c.a-.38)+cloud*.63,.024,.995);
           vec4 deep=titan(gl_FragCoord.xy/viewport);
@@ -568,14 +568,19 @@ export function createOcean(scene,clouds,state,small,layer){
           float flare=pow(max(0.,dot(d,flareDir)),18.)*flash;
           vec3 cloudLight=vec3(.102,.163,.213)*(.57+.85*vapor)+vec3(.41,.56,.72)*flare;
           vec3 bankColor=mix(farSky,cloudLight,min(.74,bank*.58+stratus*.30+cloud*.42));
-          col=mix(farSky,shadow,deep.a);
+          // Keep a dim, continuous silhouette through the moving fog. The
+          // two amber eyes glow independently of the local sheet lightning.
+          float ember=smoothstep(.051,.31,shadow.r-max(shadow.b,shadow.g));
+          float opening=smoothstep(.028,.55,flare+.055*flash);
+          float detail=mix(.37+.12*(1.-vapor),.95,max(ember,opening));
+          col=mix(farSky,shadow,deep.a*detail);
           // The encoded optical depth separates clouds behind the face
           // from streamers against the foreground. Keep a ragged ceiling.
           float front=smoothstep(.59,.925,deep.a);
-          float roof=smoothstep(.362,.525,h*.55+.45*d.y);
+          float roof=smoothstep(.437,.633,h*.55+.45*d.y);
           float layer=density*(1.-front*.78*(1.-roof));
           layer=max(layer,max(roof*.87,bank*.82));
-          col=mix(col,bankColor,layer*(1.-.18*flare));
+          col=mix(col,bankColor,layer*(1.-.18*flare)*(1.-.54*ember));
           col+=(stratus+bank*.47+cirrus*.58+cloud*.58)*(vapor-.47)*vec3(.047,.073,.086);
         }
         if(port.z>=0.)wet=max(wet,1.-smoothstep(-.17,-.03,d.y));

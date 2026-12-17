@@ -78,6 +78,8 @@ export async function openCoopStore({ filename, classicFilename, rules, clock = 
   }
   return {
     health: () => send('health'),
+    sailor: value => send('sailor', { key: digest(value) }),
+    saveSailor: (value, profile, ttl) => send('saveSailor', { key: digest(value), profile, ttl }),
     async begin({ matchId, roomId, seed, entries, soloAuth }) {
       const players = entries.map(({ seatId, resultToken, ship, displayName, avatarId, avatarSetVersion }) => ({
         seatId, ...member({ matchId, resultToken }), ship, displayName, avatarId, avatarSetVersion

@@ -11,7 +11,7 @@ const base=fileURLToPath(new URL('./',import.meta.url));
 const read=p=>readFileSync(resolve(base,p),'utf8');
 const sha=data=>createHash('sha256').update(data).digest('hex');
 
-export async function generate(online=false,qa=false){
+export async function generate(online=false,qa=false,trials=true){
   // The hosted artwork is encoded at the original resolution in AVIF. Retain
   // WebP for standalone WebViews, which may not have the AV1 decoder.
   const format=online?'avif':'webp';
@@ -19,13 +19,13 @@ export async function generate(online=false,qa=false){
   const out=await build({
     entryPoints:[resolve(base,'src/game.js')],bundle:true,write:false,platform:'browser',format:'iife',
     target:'es2022',minify:true,legalComments:'inline',charset:'utf8',
-    define:{__ONLINE__:JSON.stringify(online),__TEST_BUILD__:JSON.stringify(qa)}
+    define:{__TRIALS__:JSON.stringify(trials),__ONLINE__:JSON.stringify(online),__TEST_BUILD__:JSON.stringify(qa)}
   });
   // Keep the first packet dedicated to the functional splash and progress.
   // HUD and online styles need only arrive before the interactive surfaces.
   const minify=text=>transform(text,{minify:true,loader:'css',charset:'utf8'});
   const [css,hud]=await Promise.all([minify(read('src/shell.css')),
-    minify(read('src/hud.css')+(online?'\n'+read('src/coop.css'):''))]);
+    minify(read('src/hud.css')+(online?'\n'+read('src/coop.css'):'')+(trials?'\n'+read('src/beta.css'):''))]);
   const js=out.outputFiles[0].text.replace(/<\/script/ig,'<\\/script');
   const license='/* '+read('node_modules/three/LICENSE').trim()+' */\n';
   let skin=read('src/index.html');
@@ -33,9 +33,11 @@ export async function generate(online=false,qa=false){
     skin=skin.replace('<meta name="theme-color"', '<meta name="sc-cooperation" content="'+coopRules+'">\n<meta name="theme-color"')
       .replace('<div id="padHint"',()=>read('src/coop.html')+'\n<div id="padHint"')
       .replace('<span id="boardKind"></span>','<button id="rankScope" class="flat" title="切换历史榜范围">全历史 ▾</button><span id="boardKind" hidden></span>')
-      .replace('<button class="mode primary" id="challenge">','<button class="mode primary" id="crewGate"><i data-icon="helm"></i><span><strong>合作挑战</strong><small>同海求生，各自计时。一个人也能出航</small></span><i data-icon="right"></i></button>\n      <button class="mode secondary" id="challenge">')
-      .replace('<strong>挑战模式</strong><small>风浪渐强，巨浪不时袭来，按生存时间排名</small>','<strong>经典挑战</strong><small>独自迎战巨浪，按生存时间排名</small>');
+      .replace('<div id="tools" hidden>','$&\n  <button id="sailorMenu" class="captain" title="更改头像和名字" hidden></button>')
+      .replace(/<button class="mode secondary" id="challenge">.*?<\/button>/,'$&\n      <button class="mode secondary" id="crewGate"><i data-icon="cup"></i><span><strong>多人挑战</strong><small>每分钟自动出航，一个人也能玩</small></span><i data-icon="right"></i></button>');
   }
+  if(trials)skin=skin.replace(/(id="challenge".*?<\/button>(?:\s*<button .*?id="crewGate".*?<\/button>)?)/,
+    match=>match+'\n'+read('src/beta.html').trimEnd());
   const html=skin.replace('/*CSS*/',()=>css.code)
     .replace('<canvas id="spritz"',()=>'<style>'+hud.code+'</style>\n<canvas id="spritz"')
     .replace('@@COVER@@',art('maelstrom')).replace('@@SKY@@',art('anvil'))
