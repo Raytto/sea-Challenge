@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { accessSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
-import { SHIPS } from '../src/sim.js';
+import { playable } from '../src/catalog.js';
 
 // Catch an incomplete release on startup rather than after the first voyage.
 const VERIFIER = new URL('./verify.mjs', import.meta.url);
@@ -26,7 +26,7 @@ export function check(ok, status, message) {
 }
 
 function checkShip(ship) {
-  check(typeof ship === 'string' && Object.hasOwn(SHIPS, ship), 400, '请选择一种有效船型');
+  check(typeof ship === 'string' && playable.includes(ship), 400, '请选择一种有效船型');
 }
 
 function normalizeName(value) {
@@ -37,12 +37,12 @@ function normalizeName(value) {
   return name;
 }
 
-function packInputs(ticks, inputs) {
+function packInputs(ticks, inputs, ship) {
   const message = '操舵记录不完整，无法核验';
   check(Number.isSafeInteger(ticks) && ticks > 0 && ticks <= MAX_TICKS, 400, '航行时长超出可核验范围');
   check(Array.isArray(inputs) && inputs.length > 0 && inputs.length <= MAX_CHANGES, 400, message);
   // Store one unsigned integer per transition rather than cloning arbitrary
-  // arrays into a worker. Five bits encode W, S, A, D and the brace button.
+  // arrays into a worker. The extra three bits are sail orders on the galleon.
   const changes = new Uint32Array(inputs.length);
   let prev = -1;
   for (let i = 0; i < inputs.length; i++) {
@@ -50,8 +50,8 @@ function packInputs(ticks, inputs) {
     check(Array.isArray(item) && item.length === 2, 400, message);
     const [frame, mask] = item;
     check(Number.isSafeInteger(frame) && frame > prev && frame < ticks && (i !== 0 || frame === 0), 400, message);
-    check(Number.isSafeInteger(mask) && mask >= 0 && mask <= 31, 400, message);
-    changes[i] = (frame << 5) | mask;
+    check(Number.isSafeInteger(mask) && mask >= 0 && mask <= (ship === 'galleon' ? 255 : 31), 400, message);
+    changes[i] = (frame << 8) | mask;
     prev = frame;
   }
   return changes;
@@ -149,7 +149,7 @@ export function openRecords(filename, clock = Date.now) {
     const now = clock();
     check(run && (run.ticks !== null || now - run.issued <= LIFETIME), 410, '航次凭证无效或已过期，请重新挑战');
     const name = normalizeName(raw);
-    const changes = packInputs(ticks, inputs);
+    const changes = packInputs(ticks, inputs, run.ship);
     const digest = hash(JSON.stringify([ticks, name, inputs]));
     if (run.ticks !== null) return receiptFor(run, digest);
     // One tick of slack covers quantization of the clocks. Pauses and

@@ -4,9 +4,9 @@ import {SHIPS} from './sim.js';
 // Offline pages keep a separate, page-lifetime table. An online server error
 // never masquerades as a successful submission to the public leaderboard.
 const cache={};
-let room,seq=0;
+let room,seq=0,pending=false,shown,previous,clockId;
 async function api(path,body){
-  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),12000);
+  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),body?12000:4800);
   try{
     const res=await fetch('/api/'+path,{cache:'no-store',signal:ctrl.signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
     const data=await res.json();
@@ -26,18 +26,46 @@ export function initBoard(ship){
   set('boardKind',__ONLINE__?'TOP 10':'本页 · TOP 10');
   boatTabs('tabs',ship,refreshBoard);
   el('boardReload').onclick=()=>refreshBoard();
+  if(__ONLINE__){
+    document.addEventListener('visibilitychange',()=>{
+      clearTimeout(clockId);
+      if(!document.hidden&&!el('home').hidden)refreshBoard();
+    });
+    addEventListener('pageshow',ev=>{
+      if(ev.persisted&&!el('home').hidden)refreshBoard();
+    });
+  }
+}
+function schedule(){
+  if(!__ONLINE__)return;
+  clearTimeout(clockId);
+  if(document.hidden||el('home').hidden)return;
+  clockId=setTimeout(()=>{
+    if(!document.hidden&&!el('home').hidden)refreshBoard();
+  },5000);
 }
 function note(message){
   const box=document.createElement('div');box.className='empty';box.innerHTML=icon('anchor');
   box.append(document.createTextNode(message));el('ranks').replaceChildren(box);
 }
 export async function refreshBoard(ship=room){
-  room=ship;highlight('tabs',ship);const id=++seq;
-  visible('boardReload',false);set('boardTitle',SHIPS[ship].name+' · 船长');
-  if(__ONLINE__)note('正在读取航海记录…');
+  schedule();
+  if(pending&&room===ship)return;
+  pending=true;room=ship;highlight('tabs',ship);const id=++seq;
+  const reload=el('boardReload');
+  reload.setAttribute('aria-busy','true');
+  if(!matchMedia('(prefers-reduced-motion:reduce)').matches)
+    reload.querySelector('i').animate([{transform:'rotate(0deg)'},{transform:'rotate(360deg)'}],{duration:460});
+  set('boardTitle',SHIPS[ship].name+' · 船长');
+  if(shown!==ship){shown=ship;previous=null;visible('syncError',false);if(__ONLINE__)note('正在读取航海记录…')}
   try{
     const rows=__ONLINE__?(await api('board?ship='+ship)).rows:cache[ship]||[];
     if(id!==seq)return;
+    visible('syncError',false);
+    reload.title='刷新排行榜 · 上次更新 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+    const snapshot=JSON.stringify(rows);
+    if(previous===snapshot)return;
+    previous=snapshot;
     if(!rows.length){note('还没有记录，等你率先上榜');return}
     el('ranks').replaceChildren(...rows.slice(0,10).map(({name,ticks},i)=>{
       const row=document.createElement('div');row.className='row';
@@ -46,7 +74,11 @@ export async function refreshBoard(ship=room){
       }
       return row;
     }));
-  }catch(err){if(id===seq){note(err.message);visible('boardReload')}}
+  }catch(err){
+    if(id===seq){if(previous)visible('syncError');else note(err.message)}
+  }finally{
+    if(id===seq){pending=false;reload.setAttribute('aria-busy','false')}
+  }
 }
 export function validateName(input){
   const name=input.normalize('NFKC').trim().replace(/ +/g,' ');

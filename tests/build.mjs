@@ -16,8 +16,12 @@ test('Standalone HTML is bounded, offline and contains no QA bridge',async()=>{
   assert.equal(html.match(/<\/script>/g)?.length,1);
 });
 test('Hosted bundle uses the same simulation as the verifier',async()=>{
-  const html=await generate(true),src=readFileSync(new URL('../src/sim.js',import.meta.url));
-  assert.ok(html.includes(createHash('sha256').update(src).digest('hex').slice(0,16)));
+  const html=await generate(true);
+  const fingerprint=['sim','galleon','encounters','catalog'].map(name=>{
+    const src=readFileSync(new URL('../src/'+name+'.js',import.meta.url));
+    return createHash('sha256').update(src).digest('hex').slice(0,16);
+  }).join('-');
+  assert.ok(html.includes('<meta name="sc-simulation" content="'+fingerprint+'">'));
   assert.match(html,/\/api\//);
   assert.doesNotMatch(html,/window\.testSea|localStorage|serviceWorker\.register/);
 });

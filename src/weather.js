@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {oldOnes} from './cthulhu.js';
 import {water} from './sim.js';
 const {sin,cos,min,max,abs,random:r}=Math;
 function softDot(){
@@ -7,67 +8,6 @@ function softDot(){
   g.addColorStop(0,'white');g.addColorStop(.28,'rgba(255,255,255,.78)');
   g.addColorStop(.55,'rgba(255,255,255,.32)');g.addColorStop(1,'rgba(255,255,255,0)');
   ctx.fillStyle=g;ctx.fillRect(0,0,64,64);return new T.CanvasTexture(c);
-}
-
-// A distant cuttlefish, built as a silhouette with tapering articulated arms.
-// It can only be glimpsed while cloud-to-sea lightning lights the sky behind it.
-function leviathan(scene){
-  const beast=new T.Group();
-  const ink=new T.ShaderMaterial({
-    transparent:true,depthWrite:true,toneMapped:false,
-    uniforms:{intensity:{value:0}},
-    vertexShader:`varying vec3 axis;
-      varying vec3 w;
-      void main(){axis=normalize(normalMatrix*normal);w=(modelMatrix*vec4(position,1.)).xyz;
-        gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);}`,
-    fragmentShader:`uniform float intensity;varying vec3 axis;varying vec3 w;
-      void main(){
-        float atmosphere=.4+.16*cos(w.y*.19+w.x*.03)+.17*sin(w.y*.11+w.x*.084);
-        float rim=pow(1.-abs(normalize(axis).z),2.);
-        vec3 ink=vec3(.062,.134,.168)+vec3(.13,.24,.32)*(.53*atmosphere+rim*.57);
-        gl_FragColor=vec4(ink,intensity*(.74+.18*smoothstep(40.,103.,w.y)-.1*atmosphere));}`
-  });
-  const mantle=new T.Mesh(new T.SphereGeometry(1,42,32),ink);
-  mantle.position.y=66;mantle.scale.set(30,48,29);mantle.rotation.z=-.18;beast.add(mantle);
-  for(let k=-7;k<=7;k++){
-    const x=k*3.45,top=108-abs(k)*1.83+sin(k*3.72)*5.6;
-    const spine=new T.CatmullRomCurve3([new T.Vector3(x*.77,top-23,11),new T.Vector3(x+6,top-6,7),
-      new T.Vector3(x*1.21+3,top+7+sin(k*7)*5,-4),new T.Vector3(x*1.24+10,top+17+sin(k*5)*7,-12)]);
-    const geo=new T.TubeGeometry(spine,12,1,6,false),a=geo.attributes.position;
-    for(let j=0;j<=12;j++){
-      const p=spine.getPointAt(j/12),radius=.06+6.*Math.pow(1.-j/12,1.5);
-      for(let l=j*7;l<j*7+7;l++)a.setXYZ(l,p.x+(a.getX(l)-p.x)*radius,p.y+(a.getY(l)-p.y)*radius,p.z+(a.getZ(l)-p.z)*radius);
-    }
-    geo.computeVertexNormals();beast.add(new T.Mesh(geo,ink));
-  }
-  const arms=[];
-  for(let i=0;i<8;i++){
-    const a=1+(i>>1),sg=i%2===0?1:-1, top=(a%2?72:126)-i*3+14*sin(i*1.7);
-    const path=new T.CatmullRomCurve3([
-      new T.Vector3(sg*12,45,1),new T.Vector3(sg*34,20,5*i),
-      new T.Vector3(sg*(29+17*a),31,6*i),new T.Vector3(sg*(27+17*a+sin(i*3.1)*21),top*.71,6*i),
-      new T.Vector3(sg*(54+17*a),top,5*i),new T.Vector3(sg*(68+19*a),top-(12+i),6*i),
-      new T.Vector3(sg*(64+19*a),top-32,4*i),new T.Vector3(sg*(53+19*a),top-30,6*i),
-      new T.Vector3(sg*(51+19*a),top-21,6*i),new T.Vector3(sg*(53+19*a),top-18,6*i)
-    ]);
-    const g=new T.TubeGeometry(path,56,1,9,false),pos=g.attributes.position;
-    for(let j=0;j<=56;j++){
-      const t=j/56,p=path.getPointAt(t),radius=(a%2===0?11:8)*Math.pow(1.-t,.82)*(.98+.065*sin(2.8*j))+.18;
-      for(let b=0;b<10;b++){
-        const l=j*10+b;
-        pos.setXYZ(l,p.x+(pos.getX(l)-p.x)*radius,p.y+(pos.getY(l)-p.y)*radius,p.z+(pos.getZ(l)-p.z)*radius);
-      }
-    }
-    g.computeVertexNormals();const arm=new T.Mesh(g,ink);
-    beast.add(arm);arms.push(arm);
-  }
-  beast.visible=false;scene.add(beast);
-  return (x,z,t,strength,facing)=>{
-    beast.visible=strength>.025;if(!beast.visible)return;
-    beast.position.set(x,-6+6*sin(t*.57),z);beast.rotation.y=-facing;
-    ink.uniforms.intensity.value=Math.min(1.,strength*1.55);
-    arms.forEach((m,i)=>{m.rotation.z=.084*sin(i*9+t*.67);m.rotation.y=.22*cos(i+t*.56)});
-  };
 }
 
 function thunderbolt(scene){
@@ -87,9 +27,9 @@ function thunderbolt(scene){
     group.add(new T.Mesh(new T.TubeGeometry(curve,n*2,width,4,false),material));
     if(width>.4)group.add(new T.Mesh(new T.TubeGeometry(curve,n*2,width*5.4,5,false),light));
   }
-  return {generate(x,z){
+  return {generate(x,z,size=1){
       for(const mesh of group.children)mesh.geometry.dispose();
-      group.clear();group.position.set(x,0,z);
+      group.clear();group.scale.setScalar(size);group.position.set(x,0,z);
       branch(0,254,0,278,.63,r()*.22-.1,62);
     },sync(f){
       group.visible=f>.07;material.opacity=min(1.,f*1.85);light.opacity=.21*f;
@@ -152,13 +92,19 @@ function surfMist(scene,small){
     const i=cursor;cursor=(cursor+1)%count;pos.set([x,y,z],i*3);vel.set([dx,dy,dz],i*3);
     size[i]=scale;life[i]=ttl;age[i]=0;
   }
-  let impact=-1,oldDeath=0,previous=null;
+  let impact=-1,oldStrike=-1,oldDeath=0,previous=null;
   return (s,h,cam,dt,t,dive,death,flash,px)=>{
-    if(previous!==s){life.fill(0);impact=-1;oldDeath=0;previous=s}
+    if(previous!==s){life.fill(0);impact=-1;oldStrike=-1;oldDeath=0;previous=s}
     ua.pix.value=px;ua.drowned.value=dive;ua.burst.value=flash;
     const power=min(1,abs(s.speed)/h.maxSpeed),fx=sin(s.heading),fz=-cos(s.heading);
     const under=dive>.02;
     if(dt>0){
+      if(death>1.83&&oldDeath<=1.83){
+        for(let i=0;i<(small?156:315);i++){
+          birth(cam.position.x+(r()-.5)*7,cam.position.y-2.7+r()*4.3,cam.position.z+(r()-.5)*7,
+            -.5+2*r(),1.7+r()*2,.7-r(),.10+r()*.22,.56+r()*.68);
+        }
+      }
       const boom=(s.event&&impact!==s.event.tick)||(!oldDeath&&death>0);
       oldDeath=death;impact=s.event?.tick??-1;
       const m=under?Math.ceil(125*dt):(boom?(small?145:330):Math.round((s.dead?35:power*280+s.hit*330)*dt));
@@ -173,6 +119,27 @@ function surfMist(scene,small){
         const v=side*spray*(1+r()*5);
         birth(x,water(s,x,z)+.08,z,-fz*v+fx*s.speed*.32,r()*7.2*spray+1,fx*v+fz*s.speed*.32,
           (.05+Math.pow(r(),3)*.63)*spray,.22+r()*.88);
+      }
+      const strike=s.strike;
+      if(!under&&strike&&strike.tick!==oldStrike&&s.tick-strike.tick<20){
+        oldStrike=strike.tick;
+        const strength=strike.kind==='slam'?1:.43;
+        const n=(small?170:375)*strength;
+        for(let j=0;j<n;j++){
+          const a=r()*Math.PI*2,base=r()*(1.5+strength*2.3),v=(3+r()*9)*strength;
+          const x=strike.x+cos(a)*base,z=strike.z+sin(a)*base;
+          birth(x,Math.max(water(s,x,z),strike.y-r()*2),z,
+            cos(a)*v-2,(6+17*r())*strength,sin(a)*v,
+            (.08+r()**2*1.65)*strength,.39+r()*.96);
+        }
+      }
+      if(!under&&s.flood>.09&&(s.rig?.open||s.cabin?.water>.1)){
+        const hole=s.rig?.panels.find(e=>!e.hp);
+        const side=hole?.side||s.cabin?.glassSide||1;
+        const w=side*h.beam*.52,q=hole?.z||1;
+        const x=s.x-fx*q-fz*w,z=s.z-fz*q+fx*w;
+        for(let j=0;j<Math.round(dt*(84+82*s.flood));j++)
+          birth(x,water(s,x,z)+.12,z,fz*side*(r()+.58)+s.vx,r()*2.8,-fx*side+s.vz,.06+r()*.23,.46);
       }
       // Release spindrift on the actual bent crest. Leeward streaks linger as the front passes.
       if(!under&&t>nextWhite&&s.intensity>.18){
@@ -197,31 +164,33 @@ function surfMist(scene,small){
 }
 
 export function createWeather(scene,small){
-  const rain=rainLines(scene,small?3400:6700),mist=surfMist(scene,small),bolt=thunderbolt(scene),kraken=leviathan(scene);
-  let countdown=2.8,elapsed=10,dir=new T.Vector3(),beast=false,found=false,bx,bz,bearing=0;
-  return {reset(){countdown=2.25;found=beast=false;elapsed=10},tick(s,h,cam,dt,t,dive,death,px,quiet){
+  const rain=rainLines(scene,small?3400:6700),mist=surfMist(scene,small),bolt=thunderbolt(scene),kraken=oldOnes(scene);
+  let countdown=2.8,elapsed=10,dir=new T.Vector3(),glimpse=false,found=false;
+  const sight=new T.Vector3();
+  return {reset(){countdown=2.25;found=glimpse=false;elapsed=10},tick(s,h,cam,dt,t,dive,death,px,quiet,hidden){
     elapsed+=dt;countdown-=dt;
-    if(s.intensity<.23){countdown=1.45;elapsed=6}
-    if(countdown<=0&&dt>0){
-      // A close approaching wall hides the skyline. Save the first apparition for a trough.
-      let horizon=-1;
-      for(let d=15;d<239;d+=9)horizon=max(horizon,(water(s,s.x+sin(s.heading)*d,s.z-cos(s.heading)*d)-cam.position.y)/d);
-      const glimpse=s.intensity>=.6&&(!found||r()>.58);
-      beast=glimpse&&horizon<.45;
-      found ||= beast;
-      bearing=s.heading+(r()>.5?1:-1)*(.18+r()*.29);
-      const angle=bearing+(beast?-.23:0);
-      const x=cam.position.x+sin(angle)*365,z=cam.position.z-cos(angle)*365;
+    const shade=!hidden&&s.monsters?.find(m=>m.distant&&!m.retiring);
+    if(s.intensity<.23&&!shade){countdown=1.45;elapsed=6}
+    if(countdown<=0&&dt>0&&!s.dead){
+      const creature=shade||s.monsters?.find(m=>!m.retiring);
+      const lit=creature&&!hidden&&(!found||r()>.42);
+      cam.getWorldDirection(sight);
+      const pan=Math.atan2(sight.x,-sight.z);
+      const bearing=lit?Math.atan2(creature.x-cam.position.x,cam.position.z-creature.z):pan;
+      glimpse=!!(lit&&shade);
+      found ||= glimpse;
+      const angle=bearing+(lit?-.265:(r()-.5)*1.36);
+      const d=lit?max(428,creature.distance+82):366;
       dir.set(sin(angle),.43,-cos(angle)).normalize();
-      bx=cam.position.x+sin(bearing)*258;bz=cam.position.z-cos(bearing)*258;
-      bolt.generate(x,z);
-      elapsed=0;countdown=glimpse&&!beast&&!found?2.9:4.6+r()*6.-s.intensity*2.1;
+      bolt.generate(cam.position.x+dir.x*d*1.09,cam.position.z+dir.z*d*1.09,min(2.04,d/365));
+      elapsed=0;countdown=5.8+r()*5.7-s.intensity*3.2;
     }
-    const glow=(quiet?.16:1.)*min(1,Math.exp(-elapsed*4.8)+.63*Math.exp(-abs(elapsed-.24)*26)+.28*Math.exp(-abs(elapsed-.33)*19));
+    const glow=(quiet?.16:1.)*min(1,Math.exp(-elapsed*4.8)+.53*Math.exp(-abs(elapsed-.24)*26)+.24*Math.exp(-abs(elapsed-.33)*19));
     const flash=glow*(.46+s.intensity*.58);
     bolt.sync(flash);
-    kraken(bx,bz,t,beast?min(1.,Math.exp(-elapsed*1.73)*2.7):0,bearing);
+    const light=glimpse?min(1,Math.exp(-elapsed*1.62)*4.6):0;
+    const {seen,threat}=kraken(s,t,light,flash,dive,hidden,death);
     rain(t,s.intensity,flash,dive);mist(s,h,cam,dt,t,dive,death,flash,px);
-    return {flash,dir,bolt:elapsed===0,beast:beast&&elapsed<2};
+    return {flash,dir,bolt:elapsed===0,beast:seen,threat};
   }};
 }

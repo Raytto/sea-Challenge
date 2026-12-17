@@ -5,10 +5,11 @@ import {speed} from './fleet/speed.js';
 import {kayak,rib} from './fleet/small.js';
 import {sail} from './fleet/sail.js';
 import {yacht} from './fleet/yacht.js';
+import {galleon} from './fleet/galleon.js';
 
-const builds={kayak,rib,speed,sail,yacht};
-const scales={kayak:.64,rib:.85,speed:1,sail:1.19,yacht:1.76};
-const neutral={t:0,x:0,y:0,z:0,heading:0,pitch:0,roll:0,speed:0,throttle:0,steer:0,stroke:-1,strokeSide:1,parts:{},dead:false};
+const builds={kayak,rib,speed,sail,yacht,galleon};
+const scales={kayak:.64,rib:.85,speed:1,sail:1.19,yacht:1.76,galleon:2.24};
+const neutral={t:0,x:0,y:0,z:0,heading:0,pitch:0,roll:0,speed:0,throttle:0,sailTrim:1,steer:0,stroke:-1,strokeSide:1,parts:{},dead:false};
 const level=()=>0;
 
 // The simulation owns all damage, pose, buoyancy and score. Visual fragments

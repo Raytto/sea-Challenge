@@ -63,7 +63,13 @@ vec3 waterFog(vec3 dir){
   float halo=pow(ray,4.);
   vec3 c=mix(vec3(.003,.026,.054),vec3(.022,.19,.235),pow(max(dir.y,0.),.66));
   c+=vec3(.19,.51,.57)*halo*(.66+.25*sin(dir.x*71.+dir.z*29.+clockT*.4)+.1*sin(dir.x*127.-clockT));
-  return c*exp(-.04*dive);
+  // Slanted columns of scattered light seen from below a heaving surface.
+  vec2 lens=vec2(dir.x,dir.z)/(abs(dir.y)+.56);
+  float shaft=texture2D(ripples,lens*vec2(.44,.061)+vec2(.035,-.019)*clockT,3.).a;
+  float fleck=texture2D(ripples,lens*vec2(1.63,.14)-vec2(.048,.021)*clockT,2.).b;
+  float light=smoothstep(.44,.84,.71*shaft+.29*fleck);
+  c+=vec3(.069,.24,.31)*light*smoothstep(-.57,.52,dir.y)*(.37+.83*halo);
+  return c*exp(-.038*dive);
 }
 `;
 
@@ -81,19 +87,45 @@ function seaMesh(n){
 }
 
 const oceanVS = WAVE_GLSL + `
-uniform vec4 vessel;
+uniform vec4 vessel, shape, contact;
+uniform vec2 framing;
 uniform float clockT;
 varying vec3 worldP;
 varying vec3 surf;
 void main(){
   vec2 p=position.xz+vessel.xy;
   vec4 s=seaSurface(p);
-  surf=vec3(s.zw,s.y);
+  // On near-vertical seas a point-height field can otherwise project a
+  // breaking wall straight through the gun deck. Displace water around
+  // the wetted envelope by interpolating to the five-point support plane.
+  vec2 bow=vec2(sin(vessel.z),-cos(vessel.z)),abeam=vec2(-bow.y,bow.x);
+  vec2 q=vec2(dot(position.xz,bow),dot(position.xz,abeam));
+  float hullDistance=length(q/vec2(shape.y*.56,shape.x*.76));
+  float displacement=(1.-smoothstep(.82,2.2,hullDistance))*contact.w;
+  vec2 plane=contact.y*bow+contact.z*abeam;
+  float simulated=contact.x+dot(position.xz,plane);
+  s.x=mix(s.x,simulated,displacement);
+  surf=vec3(mix(s.zw,plane,displacement),s.y);
+  // Cut a sightline only into the *back* of the crest between the
+  // camera and the stern. The camera never needs to jump up a wave.
+  // Beyond the hull the full, simulated wave wall stays intact.
+  vec2 boom=cameraPosition.xz-vessel.xy;
+  float boomLength=max(.01,length(boom));
+  float k=dot(boom,position.xz)/(boomLength*boomLength);
+  float across=abs(dot(vec2(-boom.y,boom.x),position.xz))/boomLength;
+  float radius=shape.x*.63+shape.y*.20+.34;
+  float ramp=smoothstep(.01,.54,k)*(1.-smoothstep(1.3,1.88,k));
+  float gap=(1.-smoothstep(radius,radius*2.7+1.7,across))*ramp*framing.y;
+  float roof=mix(framing.x-.23,cameraPosition.y-1.92,clamp(k,.0,1.33));
+  float lower=smoothstep(-.25,.83,s.x-roof)*gap;
+  s.x=mix(s.x,min(s.x,roof),gap);
+  surf.xy=mix(surf.xy,boom*(cameraPosition.y-framing.x-1.69)/(boomLength*boomLength),lower);
+  surf.z*=1.-lower*.68;
   float detail = sin(dot(p,vec2(2.59,1.51))-clockT*4.6)*.045+sin(dot(p,vec2(-.95,3.76))-clockT*5.2)*.028;
   float dst=length(position.xz);
   float crestRuffle=(.51*sin(p.x*1.33+clockT*2.+sin(p.y*.71))+.45*cos(p.x*.73-p.y*.28)+.26*sin(p.y*1.12-clockT))*
       s.y*min(1.33,uSeaPacket.y*.036)*smoothstep(11.,45.,dst);
-  worldP=vec3(p.x,s.x+detail*(1.-smoothstep(25.,63.,dst))+crestRuffle,p.y);
+  worldP=vec3(p.x,s.x+detail*(1.-smoothstep(25.,63.,dst))+crestRuffle*(1.-gap),p.y);
   gl_Position = projectionMatrix*viewMatrix*vec4(worldP,1.);
 }
 `;
@@ -111,6 +143,16 @@ void main(){
   vec4 a=texture2D(ripples,q*.036+vec2(t*.008,-t*.047));
   vec4 b=texture2D(ripples,(q.yx+2.0*a.rg)*vec2(.078,-.079)+vec2(-t*.123,.015*t));
   vec4 c=texture2D(ripples,(q+vec2(a.a,b.a)*1.3)*.29+vec2(.07*t,-.27*t));
+  // On the back of a breaking wall a flat XZ map stretches into lines.
+  // Cross-fade into a vertical projection with its own tumbling foam.
+  float wall=smoothstep(.68,1.67,length(surf.xy));
+  if(wall>.001){
+    vec2 vertical=vec2(p.x-.28*p.y,worldP.y+.08*p.y);
+    vec4 v1=texture2D(ripples,vertical*.032+vec2(.01,.043)*t);
+    vec4 v2=texture2D(ripples,(vertical+.94*v1.rg)*.092+vec2(-.03,.134)*t);
+    a=mix(a,v1,wall);b=mix(b,v2,wall);
+    c=mix(c,texture2D(ripples,vertical*.27+v2.rg*.34+vec2(.039,.22)*t),wall);
+  }
   float f=clamp(a.b*.52+b.b*.33+c.b*.28,0.,1.);
   vec2 ripple=((a.rg-.5)*.74+(b.gr-.5)*.54+(c.rg-.5)*.38)*(.51+shape.w*.50);
   vec3 normal=normalize(vec3(-surf.x,1.,-surf.y));
@@ -154,6 +196,7 @@ void main(){
   // Long wind-torn streaks run down the face under the breaking lip.
   float ridge=texture2D(ripples,vec2(p.x*.038+t*.017,(p.y-worldP.y)*.009+t*.069)+.03*b.rg).b;
   float spume=surf.z*(.32+.54*a.a+.51*ridge)+wash+.17*shape.w+(.16+.25*ridge)*min(1.,length(surf.xy));
+  spume+=wall*(.13-.22*surf.z)+.15*wall*(b.a-.48);
   float cap=smoothstep(.94,1.18,spume*.74+f*.99);
   float threads=(1.-smoothstep(.022,.09,abs(a.b*.6+b.a*.4-.48)))*spume;
   cap=clamp(cap+.33*threads+wash*.18,0.,1.);
@@ -203,7 +246,7 @@ export function createOcean(scene,clouds,state,small){
     ripples:{value:capillaryTexture()}, clouds:{value:clouds},
     clockT:{value:0},flash:{value:0},dive:{value:0},
     vessel:{value:new T.Vector4()},shape:{value:new T.Vector4()},flareDir:{value:new T.Vector3()},
-    drift:{value:new T.Vector2()}
+    drift:{value:new T.Vector2()},framing:{value:new T.Vector2()},contact:{value:new T.Vector4()}
   };
   updateWaves(u,state);
   const sea=new T.Mesh(seaMesh(small?174:282),new T.ShaderMaterial({
@@ -233,6 +276,10 @@ export function createOcean(scene,clouds,state,small){
     skyMesh.position.copy(camera.position);
     u.clockT.value=clock;u.flash.value=flash;u.dive.value=dive;u.flareDir.value.copy(dir);
     u.vessel.value.set(s.x,s.z,s.heading,s.speed);
+    const planePitch=Math.max(-1.16,Math.min(1.16,Math.tan(s.pitch)));
+    const planeHeel=Math.sin(s.roll)*Math.cos(s.pitch)*(s.cabin?.knocked?.07:.47);
+    u.contact.value.set(s._surface,planePitch,planeHeel,Math.min(1,Math.max(0,(s.intensity-.33)*2.2))*Math.max(0,1-death*.75));
+    u.framing.value.set(s.y,dive>.02?0:1);
     u.drift.value.set(s.yawRate*.47/Math.max(3.5,Math.abs(s.speed)),(s._side||0)/Math.max(4,Math.abs(s.speed)));
     for(let i=0;i<2;i++){
       const w=i?s._pastWave:s._wave,lip=breakers[i];

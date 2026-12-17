@@ -270,6 +270,7 @@ export function yard(root) {
       const batch=new Batch(this,piece,name,root);
       piece.node=batch.node;
       piece.node.userData.part=key;
+      if(piece.motion?.material)piece.node.userData.fractureMaterial=piece.motion.material;
       this.pieces.push(piece);
       return batch;
     },

@@ -1,7 +1,8 @@
 import {M, paint, sides, lerp, ringXZ, plus} from './kit.js';
 import {hull} from './hull.js';
 import {crew} from './crew.js';
-import {bollard, bucket, lifeRing, nav, pennant, poleLamp, prop, ropeCoil, rudder, shield, stencil, teak} from './deck.js';
+import {cabinWalls,fitting,furniture,relocateHelm,upperSeats} from './lounge.js';
+import {bollard, lifeRing, nav, pennant, poleLamp, prop, ropeCoil, rudder, shield, stencil, teak} from './deck.js';
 
 const ivory=paint(0xfcf5df,.233,.15);
 const marine=paint(0x122c40,.234,.47);
@@ -11,17 +12,7 @@ const biscuit=paint(0xcda27a,.53);
 const cushion=paint(0xe8dbbd,.56);
 const interior=paint(0xffac4e,.355,.03,.92);
 const warm=paint(0xffc272,.296,.04,1.87);
-const brass=paint(0x9b703f,.342,.53);
-
-function couch(b,x,y,z,w,d,back=true) {
-  b.box(ivory,[x,y+.183,z],[w,.371,d],.093);
-  const n=Math.ceil(w/.711);
-  for(let i=0;i<n;i++) {
-    const dx=x+w*((i+.5)/n-.5);
-    b.box(cushion,[dx,y+.427,z],[w/n-.012,.139,d-.024],.082);
-    if(back) b.box(biscuit,[dx,y+.687,z+d*.5-.033],[w/n-.014,.462,.165],.065,[.161,0,0]);
-  }
-}
+const roofMotion={duration:.853,angle:.363,pitch:-.779,slide:.578,back:.48,material:'iron',float:1.71};
 
 function ladder(b,x,y,z,h,d,count) {
   for(const s of sides) {
@@ -53,53 +44,8 @@ function bowLounge(book,H) {
 
 function salon(book,H) {
   const house=book.part('core','salon',{weight:1.84});
-  const roof=book.part('core','salon roof',{weight:1.13});
-  house.loft(ivory,[
-    ringXZ(0,.711,.171,3.921,7.395,.498),
-    ringXZ(0,1.338,.106,3.883,7.522,.577),
-    ringXZ(0,1.611,.164,3.739,7.252,.581)
-  ]);
-  house.loft(screen,[
-    ringXZ(0,1.578,.098,3.763,7.277,.621),
-    ringXZ(0,1.803,.252,3.719,6.89,.622),
-    ringXZ(0,2.773,.881,3.364,5.411,.609)
-  ]);
-  // Sculpted window frames follow the rake of the windshield.
-  for(const s of sides) {
-    house.tube(M.silver,[[s*1.209,1.612,-3.512],[s*1.101,2.118,-2.716],[s*1.029,2.782,-1.859]],.031,7);
-    house.tube(ivory,[[s*1.893,1.513,-2.963],[s*1.844,1.862,-2.432],[s*1.665,2.807,-1.281]],.059,8);
-    house.tube(ivory,[[s*1.903,1.508,2.872],[s*1.832,1.91,2.718],[s*1.673,2.812,2.164]],.097,8);
-    const p=(z,t,d)=>[s*(1.899-.203*t+d),1.607+1.142*t,z];
-    for(let i=0;i<4;i++) {
-      const z=-1.817+i*1.133;
-      const pane=[p(z,.079,0),p(z+.467,.909,0),p(z+1.362,.909,0),p(z+1.058,.079,0)];
-      house.cap(i===2?interior:marine,pane);
-      house.rod(M.silver,pane[0],pane[1],.023,7);
-      house.rod(M.steel,pane[1],pane[2],.019);
-      house.rod(i===2?warm:bronze,pane[0],pane[3],.014);
-      if(i===2) for(let j=1;j<=5;j++) house.rod(bronze,lerp(pane[0],pane[3],j/6),lerp(pane[1],pane[2],j/6),.012);
-    }
-    house.tube(M.silver,[[s*1.956,1.291,-2.842],[s*1.964,1.274,-.852],[s*1.969,1.241,2.882]],.033);
-    house.box(warm,[s*1.966,1.203,.004],[.032,.031,5.397],.014);
-    const side=H.side(s);
-    for(let i=0;i<5;i++) {
-      const z=-1.79+i*1.309;
-      side.box(bronze,H.edge(s,z,.881,.024),[.068,.057,.211],.023);
-      side.box(M.lamp,H.edge(s,z,.882,.048),[.057,.028,.157],.013);
-    }
-  }
-  house.rod(ivory,[0,1.592,-3.571],[0,2.748,-1.847],.038);
-  house.box(marine,[0,1.972,3.794],[3.348,1.739,.259],.112);
-  for(let i=0;i<4;i++){
-    const x=(i-1.5)*.767;
-    house.box(i===1||i===2?warm:interior,[x,1.932,3.934],[.713,1.431,.032],.015);
-    for(const h of [1.467,2.477]) house.box(bronze,[x,h,3.954],[.711,.037,.026],.009);
-    if(i===0||i===3) for(let j=0;j<5;j++) house.box(brass,[x+(j-2)*.123,1.941,3.956],[.033,1.381,.024]);
-    else house.box(M.silver,[Math.sign(x)*.133,1.879,3.977],[.029,.299,.037],.012);
-  }
-  house.box(M.wood,[0,1.018,3.827],[3.341,.239,.376],.057);
-  house.box(M.lamp,[0,1.102,4.023],[3.19,.024,.022]);
-  house.glow([0,2.19,4.056],0xffb04e,2.696,.3);
+  const roof=fitting(book,'roof','salon roof','hinge',[0,2.779,-1.813],1.43,roofMotion);
+  cabinWalls(book,H,house);
   roof.loft(ivory,[
     ringXZ(0,2.719,.835,3.775,6.201,.434),
     ringXZ(0,2.824,1.12,4.024,7.103,.49),
@@ -115,16 +61,15 @@ function salon(book,H) {
     roof.glow([s*1.58,2.684,4.271],0xffb463,1.019,.56);
   }
   teak(H.core,[0,.799,4.941],3.259,1.982,.143);
-  couch(H.core,.059,.813,5.523,1.815,.689);
-  const table=book.part('core','cockpit table',{weight:.78});
-  table.rod(M.silver,[.022,.774,4.732],[.022,1.404,4.732],.073,9);
-  table.box(M.wood,[.022,1.417,4.732],[1.355,.067,.583],.178);
-  teak(table,[.022,1.451,4.732],1.063,.559,.091);
-  ladder(book.part('core','bridge ladder',{weight:.92}),-1.348,.857,4.679,2.249,.579,8);
+  furniture(book,H);
+  const steps=fitting(book,'roof','bridge ladder','roll',[-1.348,.857,4.679],1.37,{
+    slide:.78,back:.811,angle:.739,duration:.49,pitch:.539,material:'iron'
+  });
+  ladder(steps,-1.348,.857,4.679,2.249,.579,8);
 }
 
 function bridge(book) {
-  const deck=book.part('core','flybridge',{weight:1.197});
+  const deck=fitting(book,'roof','flybridge','hinge',[0,2.779,-1.813],1.197,roofMotion);
   teak(deck,[0,3.064,1.187],3.085,5.381,.151);
   deck.box(ivory,[0,3.251,-.927],[3.113,.483,1.417],.339);
   const wind=[];
@@ -146,25 +91,28 @@ function bridge(book) {
   }
   deck.box(marine,[.612,3.704,-.651],[1.131,.414,.564],.137,[-.293,0,0]);
   for(const x of [.343,.843]) deck.box(M.led,[x,3.761,-.331],[.413,.199,.029],.013,[-.292,0,0]);
-  for(const x of [-.184,.601]) {
-    deck.rod(M.steel,[x,3.043,.091],[x,3.393,.091],.083,9);
-    bucket(deck,[x,3.553,.143],ivory,biscuit);
-  }
-  crew(book,[.601,3.553,.143],'seat',{jacket:M.cream,helmet:false,vest:M.navy,cap:M.white});
-  couch(deck,.169,3.081,3.141,2.531,.711);
-  deck.box(ivory,[-1.154,3.391,1.726],[.578,.614,2.241],.116);
-  deck.box(biscuit,[-1.154,3.716,1.731],[.582,.107,2.194],.071);
-  lifeRing(deck,[1.059,3.579,3.889],.258);
-  const arch=book.part('core','radar arch',{weight:1.33});
+  upperSeats(book,deck,{ivory,biscuit});
+  const driver=crew(book,[.601,3.553,.143],'seat',{jacket:M.cream,helmet:false,vest:M.navy,cap:M.white});
+  relocateHelm(book,driver);
+  const buoy=fitting(book,'seats','loose lifebuoy','roll',[1.059,3.579,3.889],.133,{
+    delay:.133,duration:.389,slide:1.057,angle:1.796,back:.88,lift:.416,float:13
+  });
+  lifeRing(buoy,[1.059,3.579,3.889],.258);
+  const hinge=[0,3.376,2.248];
+  const fall={duration:.611,slide:.373,back:.549,angle:1.127,pitch:.414,material:'iron',float:.414};
+  const arch=fitting(book,'arch','radar arch','hinge',hinge,1.61,fall);
   for(const s of sides) {
     const ring=(x,h,z,w,d)=>ringXZ(s*x,h,z,w,d,.061);
     arch.loft(ivory,[ring(1.553,3.247,2.211,.232,.951),ring(1.531,3.61,2.348,.197,.795),
       ring(1.339,4.694,2.849,.184,.537),ring(1.199,4.875,2.907,.321,.553)]);
     arch.strip(marine,[[[s*1.659,3.523,2.201],[s*1.659,3.523,2.583]],
       [[s*1.452,4.675,2.787],[s*1.452,4.675,2.991]]]);
-    arch.rod(M.steel,[s*.956,5.016,2.807],[s*.956,5.269,2.807],.056);
-    arch.ball(ivory,[s*.956,5.357,2.807],[.195,.217,.195],null,12,8);
-    arch.hoop(M.steel,[s*.956,5.298,2.807],.191,.011,1,15,6);
+    const dome=fitting(book,'arch',s<0?'port radome':'starboard radome','roll',[s*.956,5.019,2.807],.652,{
+      slide:.391,angle:1.494,pitch:.367,back:.443,duration:.256,delay:s<0?.073:.026,float:3.58
+    });
+    dome.rod(M.steel,[s*.956,5.016,2.807],[s*.956,5.269,2.807],.056);
+    dome.ball(ivory,[s*.956,5.357,2.807],[.195,.217,.195],null,12,8);
+    dome.hoop(M.steel,[s*.956,5.298,2.807],.191,.011,1,15,6);
     arch.rod(M.graphite,[s*1.28,5.036,2.797],[s*1.363,6.045,3.059],[.016,.004],6);
   }
   arch.box(ivory,[0,4.921,2.745],[3.174,.211,1.033],.317,[-.039,0,0]);

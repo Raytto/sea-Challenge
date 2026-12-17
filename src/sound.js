@@ -2,6 +2,7 @@
 export function createSound(){
   let ctx,mix,sub,rumble,hiss,rain,hull,motor,osc=[],noise,enabled=true;
   let lastHit=-1,stroke=false,wasDead=false,groan=false;
+  let lastRig=0,lastCabin=0,gunTrack,ingress,flutter,timber=0;
   const change=(p,value,smooth=.12)=>p.setTargetAtTime(value,ctx.currentTime,smooth);
   function amp(dest,volume){
     const g=ctx.createGain();g.gain.value=volume;g.connect(dest);return g;
@@ -30,6 +31,9 @@ export function createSound(){
       hiss=layer(1050,'bandpass',.075,.61);
       rain=layer(5150,'highpass',.016,.86);
       hull=layer(85,'bandpass',.04,.51);
+      gunTrack=layer(146,'bandpass',0,.3);
+      ingress=layer(590,'bandpass',0,.74);
+      flutter=layer(1270,'bandpass',0,.34);
       motor=amp(sub,0);
       const motorFilter=filter(motor,'lowpass',640);
       const harmonics=[1,.501,1.995,3.03];
@@ -67,6 +71,27 @@ export function createSound(){
     }
     swell(312,2.5,1.93,.04);
   }
+  function splinter(type){
+    if(type==='glass'){
+      for(let n=0;n<8;n++){
+        const hz=1200+Math.random()*4050;
+        tone(hz,hz*.82,.042,.22+Math.random()*.4,n*.027);
+      }
+      swell(5610,.21,.68,0,'highpass',.006);
+    }else if(type==='mast'||type==='arch'||type==='roof'){
+      tone(206,44,.182,1.17,.05,'triangle');
+      swell(260,.82,1.61);swell(1450,.46,.79,.09,'bandpass');
+      for(let n=0;n<5;n++)tone(456-n*48,80,.041,.23,.071*n,'sawtooth');
+    }else if(type==='rope'){
+      swell(3190,.31,.18,0,'bandpass',.005);tone(556,133,.11,.27);
+    }else if(type==='gun'||type==='adrift'){
+      swell(460,.91,.95,.19);swell(1780,.22,1.44,.32,'bandpass');
+    }else if(type!=='crew'){
+      tone(156,45,.125,.35);swell(986,.53,.42,.016);
+      if(type==='hole')swell(2734,.28,.81,.12,'bandpass');
+    }
+  }
+  let threat=0,lastStrike=-1;
   function sync(s,effect,active){
     if(!ctx||!enabled||ctx.state==='closed')return;
     const dive=effect?.dive||0,i=active?s.intensity:.20;
@@ -79,7 +104,15 @@ export function createSound(){
     change(hiss.g,.044+i*.049+wave*.10+Math.min(1,Math.abs(s.speed)/13)*.064);
     change(hiss.f,680+265*i+157*Math.sin(s.t*.832));
     change(hull.g,.06+.35*wave);
-    const engine=active&&!s.dead&&s.id!=='sail'&&s.id!=='kayak'&&s.parts.drive>0;
+    const engine=active&&!s.dead&&!s.rig&&s.id!=='sail'&&s.id!=='kayak'&&s.parts.drive>0;
+    const live=active&&!s.dead;
+    const iron=live&&s.rig?s.rig.guns.reduce((v,g)=>g.loose&&!g.out?Math.max(v,Math.abs(g.v)):v,0):0;
+    change(gunTrack.g,Math.min(.48,iron*.084),.038);
+    change(gunTrack.f,118+iron*21);
+    const flowing=(s.cabin?.flow||0)+(s.rig?.flow||0)+s.flood*.066;
+    change(ingress.g,live?Math.min(.41,flowing*2.15):0,.16);
+    const canvas=live&&(s.rig||s.id==='sail')?s.throttle*(.55+.45*Math.cos(17*s.t+Math.sin(8*s.t))):0;
+    change(flutter.g,canvas*(.015+.11*i),.04);
     const power=Math.abs(s.throttle);
     change(motor.gain,engine?.055+.11*power:0,.09);
     if(engine)for(const {node,multiple} of osc){
@@ -90,9 +123,39 @@ export function createSound(){
     if(effect?.bolt){swell(194,2.2,4.7,.51);swell(631,.32,.89,.49);tone(59,22,.23,2.94,.48)}
     if(effect?.beast&&!groan){tone(112,36,.12,3.65,.13,'triangle');tone(78,23,.21,4.2,.18)}
     groan=effect?.beast;
+    if(effect?.threat&&threat!==effect.threat){
+      const heavy=effect.threat===2;
+      tone(heavy?57:71,heavy?105:148,heavy?.25:.119,heavy?3:1.58,0,'triangle');
+      swell(477,heavy?1.46:.79,heavy?2.59:1.28,.095);
+      swell(1430,heavy?.77:.36,1.46,heavy?1.72:.74,'bandpass');
+    }
+    threat=effect?.threat||0;
+    if(s.strike&&s.strike.tick!==lastStrike&&s.tick-s.strike.tick<51){
+      lastStrike=s.strike.tick;
+      const heavy=s.strike.kind==='slam';
+      tone(heavy?123:168,31,heavy?.41:.17,heavy?1.48:.46);
+      swell(118,heavy?3.1:1.,1.92);swell(1560,heavy?.84:.41,1.39,.05);
+      if(heavy&&s.strike.force>.55)crunch();
+    }
     if(s.stroke>.045&&!stroke){swell(1160,.28,.61,.03,'bandpass');swell(348,.61,.55)}
     stroke=s.stroke>.045;
-    if(s.event&&s.event.tick!==lastHit){
+    if(s.rig){
+      let count=0;
+      for(const e of s.rig.events){
+        if(e.id<=lastRig)continue;
+        if(s.tick-e.tick<60&&count++<3)splinter(e.kind);
+        lastRig=e.id;
+      }
+      if(s.t>timber&&Math.abs(s.roll)>.23){
+        tone(123+65*i,75,.048,.75,0,'triangle');
+        swell(518,.14,.51,.04,'bandpass');timber=s.t+1.71+Math.random();
+      }
+    }
+    if(s.cabin&&s.cabin.last?.tick>lastCabin){
+      if(s.tick-s.cabin.last.tick<60)splinter(s.cabin.last.part);
+      lastCabin=s.cabin.last.tick;
+    }
+    if(s.event&&s.event.tick!==lastHit&&s.tick-s.event.tick<65){
       lastHit=s.event.tick;
       swell(1730,.38,1.27);swell(208,1.56,1.83);tone(116,41,.21,.55);
       if(s.event.broken.length)crunch();
@@ -101,7 +164,7 @@ export function createSound(){
     wasDead=s.dead;
   }
   return {unlock,sync,
-    reset(){lastHit=-1;stroke=wasDead=groan=false},
+    reset(){lastHit=lastStrike=-1;threat=0;lastRig=lastCabin=timber=0;stroke=wasDead=groan=false},
     click(){unlock();tone(713,361,.059,.125);swell(2700,.054,.088,0,'bandpass',.005)},
     start(){unlock();tone(147,128,.09,.62);tone(293,263,.04,.64,.19)},
     toggle(){enabled=!enabled;if(enabled)unlock();if(ctx)change(mix.gain,enabled?.6:0,.065);return enabled},

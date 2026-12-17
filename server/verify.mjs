@@ -8,8 +8,8 @@ const state = createSim(ship, seed, 0);
 let index = 0;
 let mask = 0;
 for (let frame = 0; frame < ticks && !state.dead; frame++) {
-  if (index < changes.length && (changes[index] >>> 5) === frame) {
-    mask = changes[index++] & 31;
+  if (index < changes.length && (changes[index] >>> 8) === frame) {
+    mask = changes[index++] & 255;
   }
   step(state, mask);
 }

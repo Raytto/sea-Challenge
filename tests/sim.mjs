@@ -18,12 +18,16 @@ const median = values => values.sort((a,b)=>a-b)[values.length>>1];
 function helm(s) {
   const headingError=s.waveHeading-s.heading-s.yawRate*(SHIPS[s.id].yawLag+0.075);
   const delta=Math.atan2(Math.sin(headingError),Math.cos(headingError));
-  return (s.speed<s.optimal*(s.eta<1 ? 0.99 : 1.07) ? 1 : 0) |
-    (s.eta<0.72 ? 16 : 0) | (delta<-0.09 ? 4 : delta>0.09 ? 8 : 0);
+  let power=s.speed<s.optimal*(s.eta<1 ? 0.99 : 1.07) ? 1 : 0;
+  if (s.id==='sail') {
+    power=s.sailTrim>0.68 || (s.speed>s.optimal*1.08 && s.sailTrim>0.26)
+      ? 2 : s.speed<s.optimal*0.94 && s.sailTrim<0.59 ? 1 : 0;
+  }
+  return power | (s.eta<0.72 ? 16 : 0) | (delta<-0.09 ? 4 : delta>0.09 ? 8 : 0);
 }
 
 test('hulls and modes are unambiguous',()=>{
-  assert.deepEqual(Object.keys(SHIPS),ids);
+  assert.deepEqual(Object.keys(SHIPS),['galleon',...ids]);
   for (const id of ['all','constructor','__proto__',['rib'],null]) {
     assert.throws(()=>createSim(id,1),RangeError);
   }
@@ -68,10 +72,32 @@ test('sea state changes are gradual and both long and short waves strengthen',()
   assert.ok(s.waveHeight>80 && s.waveHeight>calm*70);
   assert.ok(updateWaves({},s).uSeaPacket.value[3]>chop*10);
   const storm=createSim('rib',4);
-  const initial=storm.intensity;
-  assert.ok(storm.waveHeight>10);
-  course(storm,600);
-  assert.ok(storm.intensity>initial);
+  assert.equal(storm.intensity,0.18);
+  const height=storm.waveHeight;
+  course(storm,240);
+  assert.ok(storm.waveHeight>height*1.4 && Math.abs(storm.intensity-0.26)<0.01);
+  course(storm,360);
+  assert.equal(storm.intensity,0.40);
+  course(storm,300);
+  assert.equal(storm.intensity,0.43+15/270);
+});
+
+test('the modern sail starts set and holds its sheet setting between W and S commands',()=>{
+  const s=createSim('sail',35,2);
+  assert.equal(s.sailTrim,1);
+  course(s,200);
+  assert.ok(s.speed>2 && s.throttle===1);
+  course(s,58,2);
+  const trim=s.sailTrim;
+  assert.ok(trim>0.48 && trim<0.52);
+  course(s,110);
+  assert.equal(s.throttle,trim);
+  course(s,70,1);
+  assert.equal(s.sailTrim,1);
+  course(s,135,2);
+  assert.equal(s.sailTrim,0);
+  course(s,60);
+  assert.equal(s.throttle,0);
 });
 
 test('single taps commit to a full pull, coasting and an opposite paddle on the next pull',()=>{
@@ -128,7 +154,8 @@ test('the crest crosses at a real position; a head-on, timed brace beats stallin
       const s=createSim(id,7);
       if (mode==='side') s.heading=Math.PI/2;
       while (!s.event && !s.dead && s.tick<600) {
-        const mask=(mode==='brace' || mode==='helm') && s.speed<s.optimal ? 1 : 0;
+        const mask=mode==='brace' || mode==='helm' ? (s.speed<s.optimal ? 1 : 0)
+          : id==='sail' ? 2 : 0;
         step(s,mask | ((mode==='brace' && s.eta<0.65) ? 16 : 0));
       }
       assert.ok(s.event && !s.dead);
@@ -173,21 +200,24 @@ test('flooding affects draft and steering, damaged propulsion no longer supplies
 
 test('physical impacts can break each section before death, including the mast and engine',()=>{
   const broken=new Set();
-  for (const [id,seed,seconds] of [['sail',17,1.5],['speed',1,2.5],['rib',1,3.5],['yacht',10,0]]) {
+  // The skipper turns to expose a different section to the approaching sea.
+  for (const [id,seed,seconds] of [['sail',5,2.5],['speed',5,4],['rib',5,4],['yacht',1,0]]) {
     const s=createSim(id,seed);
-    let driveLost=false;
+    let driveLostAt=null;
     while (!s.dead && s.t<120) {
       step(s,s.t<seconds ? 9 : 0);
       if (s.tick===s.event?.tick && !s.dead) {
         for (const part of s.event.broken) {
           assert.equal(s.parts[part],0);
-          if (part==='drive') driveLost=true;
+          if (part==='drive') driveLostAt=s.t;
           broken.add(part);
         }
       }
-      if (driveLost) assert.equal(s.parts.drive,0);
+      if (driveLostAt!==null) assert.equal(s.parts.drive,0);
     }
-    if (id==='sail' || id==='speed') assert.ok(driveLost);
+    if (id==='sail' || id==='speed') {
+      assert.ok(driveLostAt!==null && s.t-driveLostAt>5,id+' can drift powerless before sinking');
+    }
   }
   assert.deepEqual([...broken].sort(),['bow','drive','port','rudder','starboard','stern']);
 });
@@ -206,15 +236,115 @@ test('a severe beam sea can physically overturn a hull before ending the run',()
   assert.ok(capsizes>=4);
 });
 
-test('five survival curves reward active piloting and terminate within the score budget',()=>{
+// Replay the same broadside with or without a recovery. The masks below are
+// real helm commands (0–199 W+D, 200–279 coast), not a forced roll/damage.
+function knockdown() {
+  const s=createSim('yacht',2,10);
+  course(s,200,9);
+  course(s,80);
+  assert.ok(s.cabin.knocked && !s.dead && s.roll< -Math.PI/2);
+  return s;
+}
+
+test('yacht breaks the saloon in stages, floods through a breached window and loses reserve buoyancy',()=>{
+  const yacht=knockdown(), c=yacht.cabin;
+  const hullParts=['bow','port','starboard','stern','drive','rudder'];
+  assert.deepEqual(Object.keys(yacht.parts),hullParts);
+  for (const id of ids.slice(0,-1)) assert.ok(!createSim(id,2,10).cabin);
+  assert.deepEqual(c.breaks.map(e=>e.part),['table','bench']);
+  assert.equal(c.listSide,1);
+  assert.ok(c.glass>0 && c.heelTime>1 && c.water<0.03);
+  let rateBefore=0;
+  while (c.glass>0 && yacht.tick<360 && !yacht.dead) {
+    rateBefore=c.flow;
+    step(yacht,0);
+  }
+  assert.equal(c.glass,0);
+  assert.equal(c.glassSide,1);
+  assert.ok(c.flow>rateBefore*5);
+  course(yacht,115);
+  assert.ok(!yacht.dead && c.water>0.25);
+  assert.deepEqual(c.breaks.map(e=>e.part),['table','bench','glass','seats','arch','roof']);
+  assert.ok(c.breaks.every((item,j)=>item.side===1 && c[item.part]===0 &&
+    (!j || item.tick-c.breaks[j-1].tick>=8)));
+  assert.equal(c.last,c.breaks.at(-1));
+  assert.ok(yacht.event.broken.every(part=>hullParts.includes(part)));
+  const dry=structuredClone(yacht);
+  dry.cabin.water=0;
+  step(yacht);step(dry);
+  assert.ok(dry.y>yacht.y+0.1 && dry.cabin.reserve>c.reserve+0.1);
+  course(yacht,500);
+  assert.ok(yacht.dead && yacht.health>0 && yacht.flood<1 && c.reserve===0);
+  assert.match(yacht.reason,/舷窗/);
+});
+
+test('a skipper can right the same yacht with ballast, and the high-side rudder helps',()=>{
+  function attempt(mask) {
+    const s=knockdown();
+    let upright=0;
+    while (!s.dead && s.tick<620) {
+      step(s,s.tick<370 ? mask : 1);
+      if (!upright && s.cabin.recovered) upright=s.tick;
+    }
+    return {s,upright};
+  }
+  const correct=attempt(20),braceOnly=attempt(16),wrong=attempt(24);
+  assert.ok(correct.upright>280 && correct.upright<braceOnly.upright);
+  assert.ok(!correct.s.dead && !correct.s.cabin.knocked && correct.s.capsizing===0);
+  assert.ok(correct.s.cabin.glass===0 && correct.s.cabin.water<0.15 && correct.s.speed>1);
+  assert.ok(!wrong.upright && wrong.s.dead);
+});
+
+test('debris can precede a knockdown and the other rail can submerge',()=>{
+  const s=createSim('yacht',7,10);
+  course(s,200,5);
+  course(s,185);
+  assert.ok(!s.cabin.knocked && !s.cabin.table && !s.cabin.bench && !s.cabin.seats);
+  assert.ok(s.cabin.glass>0 && s.cabin.roof>0);
+  course(s,200);
+  assert.ok(s.cabin.knocked && !s.cabin.glass && s.cabin.water>0.1);
+  const opposite=course(createSim('yacht',2,10),200,5);
+  course(opposite,145);
+  assert.ok(opposite.cabin.knocked && opposite.roll>Math.PI/2);
+  assert.equal(opposite.cabin.glassSide,-1);
+});
+
+test('making way again reduces flooding through a damaged bow without a survival timer',()=>{
+  const drifting=createSim('speed',1);
+  while (!drifting.dead && drifting.t<20 && drifting.event?.number!==2) step(drifting,0);
+  assert.equal(drifting.event?.number,2);
+  assert.ok(drifting.parts.bow<0.5 && drifting.flood<1);
+  const moving=structuredClone(drifting);
+  course(drifting,210);
+  course(moving,210,1);
+  assert.equal(drifting.event.number,moving.event.number);
+  assert.ok(moving.speed>moving.optimal*0.45 && drifting.flood>moving.flood+0.025);
+  const sheltered=course(createSim('kayak',1,1),60*200);
+  assert.ok(!sheltered.dead && sheltered.flood===0);
+});
+
+test('level ten keeps an opening to steer over the wall before a stationary boat founders',()=>{
   for (const id of ids) {
-    const idle=[],active=[];
+    const s=createSim(id,10,10);
+    const idle=course(structuredClone(s),60*25);
+    let mask=0;
+    while (!s.dead && s.t<40) {
+      if (s.tick%12===0) mask=helm(s);
+      step(s,mask);
+    }
+    assert.ok(idle.dead && idle.t>4 && s.t>idle.t+5,id+' max sea '+[s.t,idle.t]);
+  }
+});
+
+test('five survival curves reward active piloting, with most runs under three minutes',()=>{
+  for (const id of ids) {
+    const idle=[],active=[],throttle=[];
     for (const seed of [1,2,3,5,11,124,2147483646]) {
-      for (const assisted of [false,true]) {
+      for (const policy of [idle,throttle,active]) {
         const s=createSim(id,seed);
-        let mask=0;
+        let mask=policy===throttle ? 1 : 0;
         while (!s.dead && s.tick<60*600) {
-          if (assisted && s.tick%12===0) mask=helm(s);
+          if (policy===active && s.tick%12===0) mask=helm(s);
           step(s,mask);
         }
         assert.ok(s.dead && s.reason && s.tick===Math.round(s.t*60));
@@ -222,12 +352,15 @@ test('five survival curves reward active piloting and terminate within the score
         const final=structuredClone(s);
         step(s,31);
         assert.deepEqual(s,final);
-        (assisted ? active : idle).push(s.t);
+        policy.push(s.t);
       }
     }
-    const a=median(active), i=median(idle);
-    assert.ok(i>=25 && i<=65,id+' idle '+i);
-    assert.ok(a>i*2.5 && a>115 && a<300,id+' piloted '+a);
+    const a=median(active), i=median(idle), w=median(throttle);
+    assert.ok(i>=25 && i<=35,id+' idle '+i);
+    if (id==='sail') assert.equal(w,i,'Full sail is the default trim');
+    else assert.ok(w>i+8,id+' idle/full throttle '+[i,w]);
+    assert.ok(a>w*2,id+' idle/full throttle/piloted '+[i,w,a]);
+    assert.ok(a>115 && active.filter(t=>t<=180).length>=6,id+' piloted '+a);
   }
 });
 

@@ -68,24 +68,26 @@ async function runVoyage(ship, seed, commands = [[0, 0]]) {
   return { ticks: state.tick, inputs: commands.slice(0, next) };
 }
 
-test('routes protect records and issue independent secrets for all five hulls', async t => {
+test('routes protect records and issue independent secrets for the four active hulls', async t => {
   const { request, board, start } = await serve(t);
   assert.deepEqual(await request('/api/health'), { ok: true });
   const tickets = new Set();
-  for (const ship of ['kayak', 'rib', 'speed', 'sail', 'yacht']) {
+  for (const ship of ['galleon', 'yacht', 'kayak', 'speed']) {
     assert.deepEqual(await board(ship), { ship, rows: [] });
     const { ticket, seed } = await start(ship);
     assert.ok(/^[\w-]{32}$/.test(ticket));
     assert.ok(Number.isSafeInteger(seed) && seed > 0 && seed < 2147483647);
     tickets.add(ticket);
   }
-  assert.equal(tickets.size, 5);
-  for (const ship of ['all', '__proto__', null, ' ', ['speed'], 'yacht;--']) {
+  assert.equal(tickets.size, 4);
+  for (const ship of ['all', 'rib', 'sail', '__proto__', null, ' ', ['speed'], 'yacht;--']) {
     await request('/api/start', 400, { ship });
   }
   await request('/api/board?ship=all', 400);
   await request('/api/start', 405);
-  await request('/api/board?ship=rib', 405, {});
+  await request('/api/board?ship=rib', 400);
+  await request('/api/board?ship=sail', 400);
+  await request('/api/board?ship=yacht', 405, {});
   await request('/api/erase', 404, {});
   await request('/../server.mjs', 404);
   await request('/data/records.sqlite', 404);
@@ -121,7 +123,7 @@ test('local web listener serves built assets only and never falls through to sou
 test('malformed payloads, cross-origin writes, ignored spoofed IP and retry cooldown', async t => {
   const { request, advance, base } = await serve(t);
   const path = '/api/start';
-  const data = { ship: 'rib' };
+  const data = { ship: 'speed' };
   await request(path, 403, data, { Origin: 'https://other.invalid' });
   await request(path, 415, data, { 'Content-Type': 'text/plain' });
   await request(path, 415, data, { 'Content-Encoding': 'gzip' });
@@ -141,7 +143,7 @@ test('reverse proxy mode validates canonical origin and separates clients', asyn
   const origin = 'https://test.invalid';
   const { request } = await serve(t, { trustProxy: true, origin });
   const path = '/api/start';
-  const data = { ship: 'sail' };
+  const data = { ship: 'galleon' };
   await request(path, 403, data, { Origin: 'https://sub.test.invalid' });
   const proxy = { Origin: origin, 'X-Real-IP': '192.0.2.1' };
   for (let i = 0; i < 24; i++) await request(path, 200, data, proxy);
@@ -192,7 +194,7 @@ test('replay validates exact death tick and concurrent duplicate submits only re
 
 test('real replay in each class, top ten only, deterministic ordering and no overall table', async t => {
   const { start, finish, board, advance } = await serve(t);
-  for (const ship of ['kayak', 'rib', 'speed', 'sail', 'yacht']) {
+  for (const ship of ['galleon', 'yacht', 'kayak', 'speed']) {
     const rows = [];
     const count = ship === 'kayak' ? 12 : 1;
     for (let i = 0; i < count; i++) {
@@ -211,9 +213,9 @@ test('real replay in each class, top ten only, deterministic ordering and no ove
 
 test('concurrent different voyages remain bounded and busy responses can be safely retried', async t => {
   const { start, finish, base, board, advance } = await serve(t);
-  const crews = await Promise.all(Array.from({ length: 10 }, () => start('rib')));
+  const crews = await Promise.all(Array.from({ length: 10 }, () => start('speed')));
   const scores = await Promise.all(crews.map(async ({ ticket, seed }, i) => ({
-    ticket, name: '海员' + i, ...await runVoyage('rib', seed)
+    ticket, name: '海员' + i, ...await runVoyage('speed', seed)
   })));
   advance(Math.ceil(Math.max(...scores.map(s => s.ticks)) * 1000 / 60));
   const wave = scores.map(async score => {
@@ -228,10 +230,10 @@ test('concurrent different voyages remain bounded and busy responses can be safe
     assert.equal(response.status, 200);
     assert.equal(result.name, score.name);
   });
-  assert.equal((await board('rib')).ship, 'rib');
+  assert.equal((await board('speed')).ship, 'speed');
   const busy = (await Promise.all(wave)).filter(Boolean);
   for (const score of busy) await finish(score);
-  const rows = (await board('rib')).rows;
+  const rows = (await board('speed')).rows;
   assert.equal(new Set(rows.map(r => r.name)).size, 10);
   assert.deepEqual(rows.map(r => r.ticks), scores.map(s => s.ticks).sort((a, b) => b - a));
 });
@@ -243,20 +245,40 @@ test('on-disk ticket and saved score survive separate restarts without duplicati
   let service;
   try {
     service = await open();
-    const { ticket, seed } = await service.start('sail');
+    const { ticket, seed } = await service.start('galleon');
     await service.close();
-    const score = { ticket, name: '海风', ...await runVoyage('sail', seed) };
+    const score = { ticket, name: '海风', ...await runVoyage('galleon', seed) };
     now += Math.ceil(score.ticks * 1000 / 60);
     service = await open();
     const result = await service.finish(score);
     await service.close();
     now += 7200001;
     service = await open();
-    await service.start('sail');
+    await service.start('galleon');
     assert.deepEqual(await service.finish(score), result);
-    assert.deepEqual((await service.board('sail')).rows, [{ name: '海风', ticks: score.ticks }]);
+    assert.deepEqual((await service.board('galleon')).rows, [{ name: '海风', ticks: score.ticks }]);
   } finally {
     await service?.close();
     temp.cleanup();
   }
+});
+
+test('a three-masted voyage accepts all three sail binds and replays a unique finish', async t => {
+  const { start, finish, board, advance } = await serve(t);
+  const { ticket, seed } = await start('galleon');
+  const voyage = await runVoyage('galleon', seed, [
+    [0, 1], [87, 64], [88, 0], [126, 128], [127, 8], [188, 32], [189, 1], [250, 224], [251, 0]
+  ]);
+  const score = { ticket, name: '三桅测试', ...voyage };
+  advance(1000 + Math.ceil(1000 * score.ticks / 60));
+  await finish({ ...score, inputs: [[0, 256]] }, 400);
+  await finish({ ...score, ticks: score.ticks + 1 }, 422);
+  assert.deepEqual((await board('galleon')).rows, []);
+  assert.equal((await finish(score)).ship, 'galleon');
+  assert.equal((await finish(score)).rank, 1);
+  assert.deepEqual((await board('galleon')).rows, [{ name: score.name, ticks: score.ticks }]);
+  const other = await start('yacht');
+  advance(120000);
+  await finish({ ...score, ticket: other.ticket, inputs: [[0, 32]] }, 400);
+  assert.deepEqual((await board('yacht')).rows, []);
 });

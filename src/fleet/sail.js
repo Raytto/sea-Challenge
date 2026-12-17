@@ -29,6 +29,43 @@ function membrane(b,pt,bands,stitch) {
   }
 }
 
+// Slide the main down its track and gather excess cloth in pleats along
+// the boom. The headsail rolls onto its inclined forestay. Spars, fittings
+// and upper markings keep their dimensions at every intermediate trim.
+function reef(batch,head=false) {
+  let original,last=1;
+  return trim=>{
+    if(trim===last) return;
+    const mesh=batch.node.children.find(n=>n.isMesh);
+    if(!mesh)return;
+    const g=mesh.geometry, pos=g.attributes.position;
+    if(!original){original=pos.array.slice();pos.setUsage(T.DynamicDrawUsage);}
+    const drop=8.341*(1-trim), furl=1-trim;
+    if(trim===1) pos.array.set(original);
+    else for(let i=0;i<pos.count;i++){
+      const j=i*3,x=original[j],y=original[j+1],z=original[j+2];
+      if(head){
+        const luff=y*(3.23/8.477), w=z-luff;
+        const a=w*13.6+furl*4.5;
+        const radius=Math.min(.043,Math.max(0,w*.32));
+        pos.setXYZ(i,x*trim+Math.sin(a)*radius*furl,
+          y, luff+w*trim+Math.cos(a)*radius*furl);
+      }else{
+        const foot=.066+.041*z;
+        const free=y-foot-drop, folded=clamp(-free/.17);
+        const ripple=Math.sin(9.63*y+z*.57);
+        const pile=Math.min(.21,.048+drop*.029);
+        pos.setXYZ(i, x*(1-.87*folded)+folded*ripple*pile*.74,
+          foot+Math.max(0,free)+(folded*(.52+.37*Math.cos(6.41*y)))*pile,z);
+      }
+    }
+    pos.needsUpdate=true;
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+    last=trim;
+  };
+}
+
 function canvas(book) {
   const foot=2.39;
   const sail=book.part('drive','boom and mainsail',{mast:true,weight:.39});
@@ -42,11 +79,12 @@ function canvas(book) {
     const x=-camber*(.075+.925*clamp(10*v));
     return [x,.06+v*8.238+.134*u*(1-v)+.039*Math.sin(Math.PI*u)*(1-v),.072+w*u];
   }
-  membrane(main,pt,[[0],[.062,dusk],[.091,silk],[.124,gold],[.244,cloth],
+  const broad=main.joint('reefed main');
+  membrane(broad,pt,[[0],[.062,dusk],[.091,silk],[.124,gold],[.244,cloth],
     [.392,silk],[.507,cloth],[.641,silk],[.767,cloth],[.781,dusk],[.914,silk],[1,gold]],[1,3,4,5,6,7,8,10]);
   for(const v of [.244,.392,.507,.641,.767,.914]) {
     const line=Array.from({length:6},(_,i)=>pt(.64+i*.072,v));
-    main.tube(paint(0xbcb6a4,.74),line,.013,5);
+    broad.tube(paint(0xbcb6a4,.74),line,.013,5);
   }
   for(const u of [.038,.26,.52,.761,.975]) {
     const clew=pt(u,0);
@@ -62,12 +100,12 @@ function canvas(book) {
         const q=i/12;
         rows.push(Array.from({length:9},(_,j)=>uv(mix(mix(left,right,j/8),tip,q*.993),mix(.408,high,q))));
       }
-      main.strip(mat,rows);
+      broad.strip(mat,rows);
     }
     fin(dusk,.182,.563,.67,.591);
     fin(gold,.616,.829,.685,.534);
-    stencil(main,'SC 09',[0,0,0],.316,dusk,[1,0,0],[0,1,0],([x,y])=>uv(.485-s*.403*x,.322+.121*y));
-    main.rod(M.red,uv(.824,.388),uv(.993,.391),.017,6);
+    stencil(broad,'SC 09',[0,0,0],.316,dusk,[1,0,0],[0,1,0],([x,y])=>uv(.485-s*.403*x,.322+.121*y));
+    broad.rod(M.red,uv(.824,.388),uv(.993,.391),.017,6);
   }
 
   const jib=book.part('drive','headsail and forestay',{mast:true,weight:.34});
@@ -80,14 +118,18 @@ function canvas(book) {
     .035+v*3.155+u*(.054+2.831*(1-v))
   ];
   genoa.rod(M.steel,[0,0,0],[0,8.477,3.23],.013);
-  membrane(genoa,jibShape,[[0],[.045,gold],[.217,cloth],[.387,silk],[.586,cloth],[.701,silk],
+  const fore=genoa.joint('furled jib');
+  membrane(fore,jibShape,[[0],[.045,gold],[.217,cloth],[.387,silk],[.586,cloth],[.701,silk],
     [.749,dusk],[.784,gold],[1,silk]],[1,2,3,4,5,7]);
   const sheet=sail.joint('mainsheet',[0,1.157,1.392]);
   sheet.rod(M.line,[0,0,0],[0,1,0],.014,6);
   const up=new T.Vector3(0,1,0), end=new T.Vector3();
+  const reefMain=reef(broad),furlJib=reef(fore,true);
   book.tick.push(state=>{
     if(sail.piece.free||jib.piece.free) return;
     const angle=clamp(state.sailAngle??.247,-.93,.93);
+    const trim=clamp(state.sailTrim??state.throttle??1);
+    reefMain(trim);furlJib(trim);
     main.node.rotation.y=angle;
     genoa.node.quaternion.setFromAxisAngle(forestay,angle*.56);
     end.set(0,.103,3.11).applyQuaternion(main.node.quaternion).add(main.node.position).sub(sheet.node.position);

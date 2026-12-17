@@ -21,7 +21,7 @@ export async function generate(online=false,qa=false){
   const license='/* '+read('node_modules/three/LICENSE').trim()+' */\n';
   const html=read('src/index.html').replace('/*CSS*/',()=>css.code)
     .replace('@@COVER@@',asData('art/squall.webp')).replace('@@SKY@@',asData('art/anvil.webp'))
-    .replace('/*JS*/',()=>license+js).replace('<meta name="theme-color"', '<meta name="sc-simulation" content="'+sha(read('src/sim.js')).slice(0,16)+'">\n<meta name="theme-color"');
+    .replace('/*JS*/',()=>license+js).replace('<meta name="theme-color"', '<meta name="sc-simulation" content="'+['sim','galleon','encounters','catalog'].map(n=>sha(read('src/'+n+'.js')).slice(0,16)).join('-')+'">\n<meta name="theme-color"');
   if(!online&&Buffer.byteLength(html)>5*1024*1024)throw Error('Offline artifact exceeds 5 MiB');
   if(!qa&&html.includes('window.testSea'))throw Error('QA bridge in production build');
   return html;

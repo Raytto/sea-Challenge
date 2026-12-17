@@ -28,7 +28,7 @@ const app=process.env.SEA_APP_DIR||'/srv/apps/sea-challenge';
 if(!/^\/srv\/(?:[a-zA-Z0-9_-]+\/)*sea-challenge$/.test(app))throw Error('Bad application root');
 const template=p=>readFileSync(resolve(src,p),'utf8').replaceAll('@@APP_DIR@@',app);
 const site=template('ops/site.conf.in').replace('@@SCRIPT@@',scriptId);
-const files=['package.json','server.mjs','server/records.mjs','server/verify.mjs','src/sim.js'].map(p=>stage(p));
+const files=['package.json','server.mjs','server/records.mjs','server/verify.mjs','src/catalog.js','src/sim.js','src/galleon.js','src/encounters.js'].map(p=>stage(p));
 files.push(stage('ops/sea-challenge.service',template('ops/sea-challenge.service')));
 files.push(stage('web/index.html',html),stage('web/index.html.gz',gzipSync(Buffer.from(html),{level:9})),stage('ops/site.conf',site),stage('REVISION',sha+'\n'));
 const manifest=stage('SHA256SUMS',files.join('\n')+'\n');

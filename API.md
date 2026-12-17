@@ -13,21 +13,21 @@ Node.js 22.13 或更新版本可直接执行 `node server.mjs`。默认监听 `1
 | `PUBLIC_ORIGIN` | 公开站点的协议与域名，末尾不加斜杠。线上应指定 `https://sc.pangruitao.com` |
 | `TRUST_PROXY` | 仅在 Nginx 覆盖 `X-Real-IP` 时设为 `1`，默认按直连地址限流 |
 
-服务端只依赖 Node.js 内建模块。每次部署同时更新 `package.json`、`server.mjs`、`server/`、`src/sim.js` 和同版客户端。Nginx 以构建目录作为静态根，保持 `/api/` 原路径反向代理至本机端口，设置 `proxy_set_header Host $host` 和 `proxy_set_header X-Real-IP $remote_addr`，请求体上限至少 512 KiB。数据库、源码与运维文件留在静态根之外。
+服务端只依赖 Node.js 内建模块。每次部署同时更新 `package.json`、`server.mjs`、`server/`、`src/{sim,catalog,galleon,encounters}.js` 和同版客户端。Nginx 以构建目录作为静态根，保持 `/api/` 原路径反向代理至本机端口，设置 `proxy_set_header Host $host` 和 `proxy_set_header X-Real-IP $remote_addr`，请求体上限至少 512 KiB。数据库、源码与运维文件留在静态根之外。
 
 ## 接口
 
-请求与响应均为同源 JSON，POST 使用 `Content-Type: application/json`。船型标识依次为 `kayak`、`rib`、`speed`、`sail`、`yacht`。
+请求与响应均为同源 JSON，POST 使用 `Content-Type: application/json`。船型标识依次为 `galleon`（三桅战船）、`yacht`（私人游艇）、`kayak`（独木筏）、`speed`（快艇）。
 
 | 请求 | 参数 | 成功响应 |
 | --- | --- | --- |
 | `GET /api/health` | 无 | `{"ok":true}` |
-| `GET /api/board?ship=rib` | 查询参数 `ship` | `{ship,rows:[{name,ticks}]}`，最多十条 |
+| `GET /api/board?ship=galleon` | 查询参数 `ship` | `{ship,rows:[{name,ticks}]}`，最多十条 |
 | `POST /api/start` | `{ship}` | `{ticket,seed}` |
 | `POST /api/finish` | `{ticket,name,ticks,inputs}` | `{ship,rank,name,ticks,rows}`，含该次排名和当前前十 |
 
 1. 开始挑战时使用服务器的种子执行 `createSim(ship,seed,0)`。将航次凭证留在当前页面内存，避免放入地址栏和日志。
-2. 每次执行 `step(state,mask)` 前记录变化的 `[state.tick,mask]`，首项帧号必须为 0。掩码按 W、S、A、D、空格分别取 1、2、4、8、16 并按位合并。暂停期间不推进帧。若第 145 帧前一直左转，此后松手，记录为 `[[0,4],[145,0]]`。
+2. 每次执行 `step(state,mask)` 前记录变化的 `[state.tick,mask]`，首项帧号必须为 0。掩码按 W、S、A、D、空格分别取 1、2、4、8、16 并按位合并。三桅战船还允许前桅、主桅、后桅操作 32、64、128，只在对应位由 0 变成 1 的帧切换。其余船只仅接受 0–31。暂停期间不推进帧。若第 145 帧前一直左转，此后松手，记录为 `[[0,4],[145,0]]`。
 3. 首次 `state.dead` 时封存 `ticks=state.tick`，不追加沉船动画或后续操作。用户自愿提交 1 至 12 字昵称。首字用文字或数字，其余可含普通空格、点、间隔号、短横线与下划线。服务端执行 NFKC 规范化。
 4. 服务器用签发时的船型和种子逐帧回放，只有死亡帧完全吻合且现实中已度过相应时间才入榜。丢失响应时用同一凭证和相同提交内容重试，可读取最新排名。更名或更改已登记的记录会返回 409。
 

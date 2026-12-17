@@ -42,11 +42,56 @@ function exposedFrame(core,at,fore,aft,floor,split,size) {
     }
     cuts.push([key,lip.node]);
   }
+  // Beneath a missing chine, expose longitudinal stringers, broken skins,
+  // live cable runs and torn ribs. They are attached to the surviving keel.
+  for(const side of sides) {
+    const key=side<0?'port':'starboard';
+    const wall=core.joint(key+' exposed frames');
+    wall.node.visible=false;
+    const n=Math.max(5,Math.ceil((aft-fore)/(.536*size)));
+    const scar=i=>.5+.5*Math.sin(i*22.067+side*1.74)*Math.cos(i*4.82);
+    const point=(j,v,out=.032)=>{
+      const z=mix(fore,aft,j/n);
+      const [,w,h,k]=at(z),bottom=k+(h-k)*.168;
+      return [side*w*(split+(1-split)*out),mix(bottom,floor,v),z];
+    };
+    const r=clampRadius(size,at((aft+fore)/2)[1]*(1-split));
+    const rows=Array.from({length:n+1},(_,i)=>[point(i,.023),point(i,.995)]);
+    wall.strip(M.graphite,rows);
+    for(let j=0;j<n;j++) {
+      const jag=scar(j);
+      const upright=point(j+.093,.909,.221),foot=point(j+.036,.067,.158);
+      wall.tube(M.steel,[foot,upright,point(j+.068+.146*jag,1.18+.36*jag,.36+jag*.22)],
+        [r*.94,r*.82,r*.32],5);
+      if(j%3!==1) wall.rod(M.charcoal,point(j+.038,.123,.104),point(j+.973,.788,.125),r*.641,5);
+      const a=point(j,.892,.164),b=point(j+1,.901,.188);
+      const jagged=point(j+.27+jag*.46,.982+.312*jag,.238+.414*jag);
+      wall.cap(j%4===0?M.steel:M.cream,[a,jagged,b]);
+      wall.cap(M.graphite,[a,point(j,.797,.09),jagged]);
+      wall.rod(M.silver,b,jagged,r*.267,4);
+      wall.cap(j%3?M.navy:M.rubber,[point(j,.016,.051),point(j+.323,.274+.151*jag,.226),point(j+1,.016,.051)]);
+      if(j%4===2) {
+        const line=[point(j+.048,.851,.319),point(j+.256,.461,.523),point(j+.521,.333,.583),
+          point(j+.746,.387,.499),point(j+.974,.764,.312)];
+        wall.tube(M.orange,line,r*.394,5);
+      }
+      if(j%4===0) wall.rod(M.brass,point(j+.123,.621,.19),point(j+.918,.66,.21),r*.463,5);
+    }
+    for(const h of [.242,.714]) {
+      const points=Array.from({length:n+1},(_,j)=>point(j,h,.176));
+      wall.tube(h>.5?M.rubber:M.steel,points,r*.612,5);
+    }
+    cuts.push([key,wall.node]);
+  }
   core.book.tick.push(s=>{
     if(core.piece.free) return;
     frame.node.visible=!!s.dead||s.parts?.stern===0;
     for(const [key,node] of cuts) node.visible=!!s.dead||s.parts?.[key]===0;
   });
+}
+
+function clampRadius(size,gap) {
+  return Math.min(.029*size,gap*.076);
 }
 
 // Longitudinal stations: [z, half beam, sheer, keel]. The chines on each

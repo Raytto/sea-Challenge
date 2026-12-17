@@ -17,7 +17,7 @@
 #pin{position:absolute;width:12px;height:12px;transform:translate(-50%,-12%);background:var(--fire);top:2px;clip-path:polygon(0 0,100% 0,50% 100%)}
 #advice{font-size:14px;font-weight:600;margin-top:8px;line-height:1.25;color:#d6eff4;white-space:nowrap;background:#04142394;padding:6px 13px;border-radius:3px}
 .good{color:#8bf3e6!important}.warn{color:#ffae73!important}.risk{color:#ff816c!important}
-#velocity,#damage,#ballast{bottom:max(4vh,24px)}
+#velocity,#damage{bottom:max(4vh,24px)}
 #velocity{right:var(--edge);text-align:right;width:clamp(128px,11vw,168px)}
 .gauge{font-size:13px}
 #speed{font:600 clamp(33px,3.2vw,54px)/1 var(--num);font-variant-numeric:tabular-nums}
@@ -32,20 +32,66 @@
 #damaged{color:#ffab75!important;margin-top:4px}
 #damaged:empty{display:none}
 .outline{height:83px;width:40px;filter:drop-shadow(0 1px 6px #000a)}
-#ballast{left:50%;width:150px;transform:translateX(-50%);margin-bottom:26px}
+#station{bottom:max(2vh,12px);left:50%;transform:translateX(-50%);text-align:center;pointer-events:none}
+.helm-actions{display:grid;align-items:center;grid-template-columns:1fr 116px 1fr;column-gap:19px;min-width:450px;padding:9px 16px 6px;border:1px solid #b9e8f331;border-radius:6px;background:linear-gradient(180deg,#041420cc,#041520a6);font-size:14px}
+.helm-actions>div{white-space:nowrap}
+#steering,#throttle{display:flex;align-items:center;justify-content:center;gap:6px;min-width:138px}
+#ballast{width:100%;margin:0}
+#ballast .meter{margin:6px 0 1px}
+#wind,#winches,#winches button{display:flex;align-items:center;justify-content:center;gap:8px}
+#winches{margin:0 auto 8px;width:max-content;padding:5px 6px;border-radius:7px;border:1px solid #aacddd47;background:#041623d9}
+#winches button{width:91px;padding:6px 5px;gap:10px;min-height:51px;background:#8fe1ff0c;border-radius:4px;border:1px solid #b3d8e03b;position:relative;font-size:13px;letter-spacing:.035em}
+#winches button[aria-pressed=true]{background:#38899426;border-color:#99f7ff70}
+#winches button:not(:disabled):hover{border-color:white}
+#winches button[disabled]{color:#ff896d;opacity:.84;background:#9b282429;border-color:#cc5b3c69}
+#winches b,#wind small{display:block;font:600 12px/1.34 var(--num);color:#85f2ee}
+#winches i{position:absolute;bottom:0;left:0;width:100%;height:3px;background-color:var(--ice);transform-origin:left}
+#winches button.over{border-color:#ff9f67!important;background:#8636167a!important}
+#winches button.over i{background-color:var(--fire)}
+#winches button.over b,#winches button[disabled] b{color:#ffae7e}
+#wind{min-width:108px;gap:6px;line-height:1.5;font-size:13px;white-space:nowrap}
+#wind svg{width:34px;height:34px}#windNeedle{transform-origin:center}
+#winches small{font-size:11px}#winches kbd,.helm-actions kbd,#deckHelp kbd{display:inline-grid;place-items:center;min-width:23px;min-height:23px;font-size:13px;padding:3px 5px;background:#d6faff13;border-color:#d5f1fa91}
+#hud #specific{display:block;margin-top:4px;color:#b8ebe9}
+#specific:empty,#notices:empty{display:none!important}
+#notices{left:var(--edge);bottom:max(19vh,148px);font-size:14px;white-space:pre-line;color:#ffd5b1;line-height:2;border-left:2px solid var(--fire);padding:2px 20px 2px 12px;background:linear-gradient(90deg,#07131fba,transparent)}
+#deckHelp{font-size:13px;line-height:1.5;margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:#c4edf4}
+#deckHelp kbd{min-height:19px;min-width:19px;font-size:12px}
+#featured{padding:3px 7px;font-size:12px;font-weight:600;border-radius:3px;background:#ee844e28;border:1px solid #ffa46988;color:#ffb683}
+#vesselIndex{margin-left:auto}
+#casualties,.debrief{font-size:13px;line-height:1.7;white-space:pre-line;color:var(--ice)}
+#casualties{margin-top:8px}
+#review{color:var(--ice)}
+#result .twins button{padding-inline:3px}
+#replay{pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:4vh var(--edge);background:linear-gradient(180deg,#08131dbf,transparent 25%,transparent 72%,#04121be3)}
+#replayTag{align-self:flex-start;font-weight:600;border-left:3px solid var(--fire);padding-left:12px;letter-spacing:.08em;text-shadow:0 2px 6px #061520}
+#replayTime{font-family:var(--num);color:#bfe8ea}
+#filmDamage{position:absolute;left:var(--edge);bottom:24%;font-size:16px;line-height:1.9;white-space:pre-line;font-weight:bold;color:#ffcfaa;text-shadow:0 2px 7px #000}
+#transport{width:min(470px,100%);pointer-events:auto}
+#transport .meter{height:3px;margin-bottom:12px}
+#transport>div+div{display:flex;justify-content:center;gap:8px}
+#transport .glass{font-size:14px;padding:9px 13px;white-space:nowrap}
 #ballast>div:first-child{display:flex;justify-content:center;align-items:center;gap:8px;font-size:14px;white-space:nowrap}
 #ballast.active{color:#97fff0}
 #ballast .meter{height:3px}
 #energy{background:#d6f6f4}
 kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px;display:inline-block;padding:2px 4px;text-align:center;color:white}
-.controls{bottom:2.6vh;left:50%;transform:translateX(-50%);color:#d6e5ed;font-size:12px;letter-spacing:.02em;white-space:nowrap}
+.controls{color:#e2f0f4;font-size:12px;letter-spacing:.04em;white-space:nowrap;margin-top:6px}
 #event{top:26%;left:50%;transform:translateX(-50%);text-align:center;line-height:1.5;font-size:16px;letter-spacing:.06em;font-weight:600;opacity:0;transition:opacity .28s;width:max-content;max-width:70%;background:#08111e99;padding:6px 18px;border-radius:3px}
 #pads{display:none}
 #founder{pointer-events:none;background:linear-gradient(0deg,#020c19c7,transparent 35%);display:flex;align-items:flex-end;justify-content:center}
 #loss{margin-bottom:9vh;font-size:clamp(20px,2.2vw,34px);font-weight:bold;letter-spacing:.2em;animation:enter 1.5s both;text-shadow:0 2px 19px #0009}
 #skip{position:absolute;bottom:max(4vh,20px);right:var(--edge);pointer-events:auto}
 @media(max-width:1100px){.hud-tools{gap:6px}.hud-tools button{font-size:13px;padding-inline:10px}.hud-tools i{height:17px;width:17px}.hud-tools .circle{width:38px;height:38px}#helmGuide{width:27vw}.prediction{font-size:15px}#damage{gap:9px}#bearing{font-size:14px}}
-@media(max-width:970px){.hud-tools .glass i{display:none}.hud-tools .glass{padding:8px 11px}#helmGuide{width:28vw}#arrival{min-width:38px}#shipName{font-size:12px}.controls{font-size:11px}}
+@media(max-width:970px){.hud-tools .glass i{display:none}.hud-tools .glass{padding:8px 11px}#helmGuide{width:28vw}#arrival{min-width:38px}#shipName{font-size:12px}.controls{font-size:11px}
+ .helm-actions{grid-template-columns:1fr 94px 1fr;min-width:350px;padding:7px 8px;column-gap:7px;font-size:12px}#steering,#throttle{min-width:115px;gap:4px}
+ #damage>div{width:110px}#winches{gap:4px}#winches button{width:84px}
+ #notices{font-size:12px}
+}
+@media(max-height:700px) and (min-width:781px){
+ #station{bottom:7px}.helm-actions{padding:6px 8px 4px}.controls{margin-top:2px;font-size:11px}
+ #winches{margin-bottom:4px;padding:3px 5px}#winches button{min-height:40px;padding:2px}
+}
 @media(pointer:coarse),(max-width:780px),(max-height:500px){
  #hud{--pad:max(12px,env(safe-area-inset-bottom));background:linear-gradient(180deg,#010a15cd,transparent 25%,transparent 72%,#010914c9)}
  #journey{top:max(12px,env(safe-area-inset-top));left:max(15px,env(safe-area-inset-left))}
@@ -58,7 +104,18 @@ kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px
  #pads #engine{background:#ed834fcc;border-color:#ffba76;color:white;font-weight:700}
  #pads #anchorButton{background:#17404fce}
  #pads button.press,#pads #anchorButton.press,#pads #engine.press{background:#95e1ebbf;color:#072944;transform:scale(.94)}
- #ballast,#damage,#velocity{bottom:calc(var(--pad) + clamp(49px,8.4vw,78px) + 9px)}
+ #damage,#velocity{bottom:calc(var(--pad) + clamp(49px,8.4vw,78px) + 9px)}
+ #station{bottom:calc(var(--pad) + clamp(49px,8.4vw,78px) + 10px)}
+ .helm-actions{padding:0;background:none;border:none;grid-template-columns:1fr;min-width:0;justify-items:center}
+ #steering,#throttle{display:none}
+ #winches{margin-bottom:12px;padding:3px;gap:3px}#winches button{gap:1px;min-height:32px;padding:2px;display:block;font-size:11px;width:57px}
+ #winches b{font-size:10px}#winches kbd{display:none}
+ #wind{font-size:10px;gap:3px;min-width:78px}#wind svg{width:24px}#winches small{font-size:9px}
+ #notices{bottom:auto;top:calc(23% + 36px);font-size:11px;line-height:1.5;padding:2px 6px}
+ #damage #specific{font-size:9px}
+ #deckHelp{gap:4px;font-size:11px}
+ #filmDamage{font-size:13px}
+ #transport .glass{font-size:12px;padding:7px 10px}
  #damage{left:3.2vw;gap:5px}#damage>div{width:100px}#damage .outline{height:53px;width:26px}#hp{font-size:12px}
  #velocity{right:3.2vw;width:100px}#speed{font-size:24px}
  #hud small{font-size:10px;letter-spacing:0}.meter{height:4px;margin:5px 0}
@@ -71,7 +128,11 @@ kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px
 }
 @media(max-height:500px) and (min-width:651px){
  #pads button{height:52px;width:52px}
- #ballast{bottom:var(--pad);width:121px}
+ #ballast{width:110px}
+ #station{bottom:var(--pad)}
+ #winches{margin-bottom:6px}
+ #hud:has(#winches:not([hidden])) #station{left:47%}
+ #winches button{min-height:32px;width:51px}#wind{min-width:72px}
  #damage,#velocity{bottom:calc(var(--pad) + 57px)}
  #damage .outline{height:46px}#event{top:24%}
  #hit{box-shadow:inset 0 0 9vh 1.5vh #db5035cf}
@@ -86,3 +147,59 @@ kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px
  #loss{margin-bottom:16vh}
 }
 @media(max-width:370px){#modeName{display:none}.mode{padding-inline:10px;gap:8px}#journey{left:10px}.mode small{font-size:11px}#ballast{width:59px}#hud small{font-size:9px}}
+
+/* Keep the skyline clear. During play only a clock, a tiny bearing strip
+   and the actual controls are permanent. Labels point at broken components. */
+#journey{top:max(13px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);text-align:center}
+#clock{font-size:clamp(23px,2.1vw,34px);font-weight:500;letter-spacing:.028em;font-variant-numeric:tabular-nums}
+#challengeId,.free-tools{top:max(22px,env(safe-area-inset-top));left:max(var(--edge),env(safe-area-inset-left));display:flex;align-items:center;gap:8px}
+#challengeId{gap:12px}
+#shipName{margin-top:0}
+#helmGuide{top:calc(max(13px,env(safe-area-inset-top)) + clamp(30px,2.8vw,43px));width:clamp(220px,18.6vw,294px)}
+.prediction{font-size:14px;gap:8px}.prediction i{width:16px;height:16px}
+#bearing{font-size:13px}#arrival{min-width:43px}
+.compass{margin-top:1px;height:15px}
+#ticks{bottom:2px;background-size:100% 4px,100% 8px}
+#pin{width:9px;height:9px}.aim{height:9px}
+#advice{font-size:13px;margin-top:6px;padding:4px 8px;font-weight:500}
+#advice:empty{display:none}
+.free-tools button{font-size:13px;gap:6px;padding:9px 13px;background:#04182589}
+.free-tools i{width:18px;height:18px}
+#notices{bottom:auto;left:50%;top:50%;margin:0 0 0 clamp(45px,5.4vw,92px);padding:4px 10px;
+  border:0;border-radius:2px;transform:translateY(-36px);font-size:13px;letter-spacing:.015em;
+  color:#ffe2c4;background:#071420bf;white-space:nowrap;line-height:1.45;max-width:39vw}
+#notices:before{content:"";position:absolute;top:50%;right:100%;width:clamp(45px,5.4vw,92px);height:1px;background:#ffc790bd;transform-origin:right center;transform:rotate(-15deg)}
+#notices:after{content:"";position:absolute;top:calc(50% - 2px + clamp(11px,1.38vw,24px));right:calc(100% + clamp(42px,5.16vw,88px) - 2px);width:5px;height:5px;border-radius:50%;background:#ffbc7d;box-shadow:0 0 7px #ffc491}
+#notices.toward-left{margin:0 0 0 clamp(-92px,-5.4vw,-45px);transform:translate(-100%,-36px)}
+#notices.toward-left:before{right:auto;left:100%;transform-origin:left center;transform:rotate(15deg)}
+#notices.toward-left:after{right:auto;left:calc(100% + clamp(42px,5.16vw,88px) - 2px)}
+#event{top:auto;bottom:calc(max(2vh,12px) + 154px);color:#abeee6;font-size:13px;letter-spacing:.06em;font-weight:500;background:transparent;padding:0}
+#hud:has(#winches[hidden]) #event{bottom:calc(max(2vh,12px) + 97px)}
+#startSea label+input{height:19px;display:block;margin:6px 0 7px}
+#startSea input:last-of-type{margin-bottom:0}
+@media(max-width:1200px){
+ .free-tools{gap:5px;left:2vw}.free-tools button{padding:9px;font-size:12px}
+}
+@media(max-width:920px){
+ .free-tools{gap:4px}.free-tools button{font-size:11px;padding:7px}.free-tools i{display:none}
+ #notices{font-size:11px}#clock{font-size:21px}
+}
+@media(max-width:780px),(pointer:coarse),(max-height:500px){
+ #journey{top:max(11px,env(safe-area-inset-top))}
+ #challengeId,.free-tools{left:max(12px,env(safe-area-inset-left));top:max(11px,env(safe-area-inset-top))}
+ #helmGuide{top:calc(max(11px,env(safe-area-inset-top)) + 26px);width:184px}
+ .prediction,#bearing,#advice{font-size:11px}
+ .compass{height:13px}
+ #event{display:none}
+ #notices{font-size:10px;padding:3px 5px;white-space:normal}
+}
+@media(max-width:650px){
+ #challengeId{gap:4px;align-items:flex-start;flex-direction:column}
+ #journey{top:calc(max(11px,env(safe-area-inset-top)) + 28px)}
+ #challengeId:not([hidden])~#helmGuide{top:calc(max(11px,env(safe-area-inset-top)) + 29px)}
+ #hud:has(#challengeId:not([hidden])) #journey{top:max(11px,env(safe-area-inset-top))}
+ #helmGuide{top:calc(max(11px,env(safe-area-inset-top)) + 53px);width:185px}
+ #clock{font-size:18px}
+ .free-tools button{font-size:10px;padding:6px}
+}
+@media(max-width:370px){.free-tools{left:7px;gap:3px}.free-tools button{padding-inline:5px}}
