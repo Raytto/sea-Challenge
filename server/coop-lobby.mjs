@@ -15,6 +15,11 @@ const expired = (s, now) => now > deadline(s) && now > s.handshakeUntil;
 const elapsedTicks = ms => Math.max(0, Math.floor(ms * 60 / 1000 + 1e-8));
 const active = room => room.phase === 'WAITING' || room.phase === 'RUNNING';
 const vessels = room => Array.from(room.seats.values()).filter(seat => !seat.result && !seat.respawnAt).map(seat => seat.sim);
+// This is a launch description, not a simulated ocean. A local trial has
+// no vessel on the server and no history to accept from an untrusted peer.
+const localWorld = (seed, waiting, tick = 0) => ({
+  seed, tick, waiting, monsterLevel: 0, monsters: [], splashes: [], supplies: []
+});
 
 function fail(code, message, status = 409) {
   throw new CoopError(code, status, message);
@@ -22,6 +27,7 @@ function fail(code, message, status = 409) {
 function statusOf(seat) {
   if (seat.result) return seat.result.status;
   if (seat.respawnAt) return 'RESPAWNING';
+  if (seat.session.room?.localSolo) return seat.session.state === 'LEFT' ? 'LEFT' : 'ALIVE';
   return online(seat.session) ? 'ALIVE' : 'OFFLINE';
 }
 function publicSeat(seat) {
@@ -48,12 +54,19 @@ function resetVessel(room, seat, others) {
   clearInput(seat);
 }
 
+function localSeat(seat) {
+  seat.sim = null;
+  seat.lifeId++;
+  seat.respawnAt = seat.lastInputSeq = 0;
+  clearInput(seat);
+}
+
 export class Lobby {
   constructor({ store, rules, emit = () => {}, onStep = () => {}, maxQueue = 600, now = 0,
-    waitMs = 60000, maxSteps = 8, silentMs = 1000 } = {}) {
+    waitMs = 60000, maxSteps = 8, silentMs = 1000, localSingle = true } = {}) {
     if (!rules || !Number.isFinite(now) || !Number.isInteger(waitMs) || waitMs < 1 || waitMs > 60000
         || !Number.isInteger(maxSteps) || maxSteps < 1) throw new Error('Invalid lobby configuration');
-    Object.assign(this, { store, rules, emit, onStep, maxQueue, now, waitMs, maxSteps, silentMs });
+    Object.assign(this, { store, rules, emit, onStep, maxQueue, now, waitMs, maxSteps, silentMs, localSingle });
     this.rooms = new Map();
     this.waiting = null;
     this.window = null;
@@ -70,7 +83,8 @@ export class Lobby {
 
   // An intent confers no place in line. The gateway keeps the caller's
   // requestId -> authenticated intent mapping. A public request ID is no key.
-  create({ rules, ship, displayName, avatarId, avatarSetVersion, requestId, roomCode = '' }) {
+  create({ rules, ship, displayName, avatarId, avatarSetVersion, requestId, roomCode = '' },
+    soloAuth = randomBytes(32).toString('hex')) {
     if (rules !== this.rules) fail('RULES_MISMATCH', '游戏规则已更新，请刷新后再加入');
     if (this.paused) fail('MATCHING_PAUSED', '新匹配暂时关闭，请稍后再试', 503);
     if (typeof requestId !== 'string' || !/^[\w.:-]{1,96}$/.test(requestId)) fail('INVALID_REQUEST', '请求编号无效', 400);
@@ -81,7 +95,7 @@ export class Lobby {
     if (typeof roomCode !== 'string' || (roomCode && !/^[0-9a-f]{6}$/i.test(roomCode))) fail('ROOM_INVALID', '房间码无效', 400);
     const profile = Object.freeze({ ship, displayName, avatarId, avatarSetVersion });
     const session = {
-      requestId, profile, roomCode: roomCode.toUpperCase(), resultToken: randomBytes(24).toString('base64url'),
+      requestId, profile, soloAuth, roomCode: roomCode.toUpperCase(), resultToken: randomBytes(24).toString('base64url'),
       state: 'PENDING', room: null, seat: null, queueId: null, generation: 0, position: 0, reserved: false,
       connectionEpoch: 1, connected: false, silent: false, lastConfirmedAt: 0, handshakeUntil: 0, error: null
     };
@@ -131,9 +145,10 @@ export class Lobby {
     const { code, startAt } = this.window;
     const roomId = randomUUID();
     const simAt = startAt - this.waitMs;
-    const world = createWorld(seed(), true, elapsedTicks(this.now - simAt));
+    const world = (this.localSingle ? localWorld : createWorld)(seed(), true, elapsedTicks(this.now - simAt));
     const room = {
       roomId, roomCode: code, matchId: null, startAt, simAt, phase: 'WAITING', phaseEpoch: 1, world,
+      localTrial: this.localSingle, localSolo: false,
       roomEventSeq: 0, rosterRevision: 0, watchGeneration: ++this.watchGeneration,
       seats: new Map(), total: 0, alive: 0, review: [], lastReview: 0
     };
@@ -147,6 +162,7 @@ export class Lobby {
   #allocate() {
     if (!this.window) return;
     const admitted = [];
+    let transition = false;
     let position = 0;
     for (let i = 0; i < this.queue.length;) {
       const s = this.queue[i];
@@ -160,7 +176,17 @@ export class Lobby {
             seatId: ++this.window.issued, lifeId: 0, profile: s.profile, ship: s.profile.ship,
             result: null, session: s, commands: []
           };
-          resetVessel(room, seat, vessels(room));
+          if (room.localTrial && room.seats.size) {
+            // Rebase the returning pilot and the newcomer on the same
+            // authoritative sea. The existing minute is never restarted.
+            room.localTrial = false;
+            room.phaseEpoch++;
+            room.world = createWorld(room.world.seed, true, elapsedTicks(this.now - room.simAt));
+            resetVessel(room, room.seats.values().next().value, []);
+            transition = true;
+          }
+          if (room.localTrial) localSeat(seat);
+          else resetVessel(room, seat, vessels(room));
           room.seats.set(seat.seatId, seat);
           room.alive = room.total = room.seats.size;
           s.room = room;
@@ -181,6 +207,10 @@ export class Lobby {
     if (admitted.length) {
       const room = this.waiting;
       room.rosterRevision++;
+      if (transition) {
+        const first = room.seats.values().next().value;
+        if (!admitted.includes(first.session)) this.emit('room', room, { type: 'TrialMode', previous: first.seatId });
+      }
       for (const s of admitted) this.emit('session', s, { type: 'Admitted', ...this.status(s) });
       this.#roster(room, false);
     }
@@ -201,6 +231,11 @@ export class Lobby {
   }
 
   leave(s, now = this.now) {
+    if (s.room?.localSolo) {
+      s.state = 'LEFT';
+      s.connected = false;
+      return this.status(s);
+    }
     if (this.sessions.has(s)) {
       this.advance(now);
       if (this.sessions.has(s)) this.#drop(s, false);
@@ -232,6 +267,14 @@ export class Lobby {
         room.phase = 'CLOSED';
         this.rooms.delete(room.roomId);
         this.waiting = null;
+      } else if (this.localSingle && room.total === 1) {
+        room.localTrial = true;
+        room.phaseEpoch++;
+        room.world = localWorld(room.world.seed, true, elapsedTicks(this.now - room.simAt));
+        const remaining = room.seats.values().next().value;
+        localSeat(remaining);
+        room.rosterRevision++;
+        this.emit('room', room, { type: 'TrialMode', previous: remaining.seatId });
       } else this.#roster(room);
       this.#allocate();
     } else if (state === 'RUNNING') {
@@ -242,6 +285,12 @@ export class Lobby {
   }
 
   #valid(s, now) {
+    if (s.room?.localSolo) {
+      if (s.state !== 'RUNNING' || (now > s.soloAt + GRACE && now > s.handshakeUntil)) {
+        fail('RESUME_EXPIRED', '本地出航凭据已下发，不能重新开始原航程', 410);
+      }
+      return;
+    }
     if (this.sessions.has(s) && expired(s, now)) this.#drop(s, true);
     if (s.error === 'QUEUE_EXPIRED') fail(s.error, '排队连接超时，请重新加入', 410);
     if (s.error === 'WAITING_ENDED') fail(s.error, '原等候房已结束，请重新匹配', 410);
@@ -270,6 +319,10 @@ export class Lobby {
   }
 
   disconnect(s, epoch, now = this.now) {
+    if (s.room?.localSolo && s.connectionEpoch === epoch) {
+      s.connected = false;
+      return true;
+    }
     if (!s.connected || !this.sessions.has(s) || s.connectionEpoch !== epoch) return false;
     s.connected = false;
     if (!s.silent) this.#link(s, true);
@@ -296,12 +349,13 @@ export class Lobby {
     s.connected = true;
     s.silent = false;
     s.lastConfirmedAt = now;
-    this.#link(s, false);
+    if (!s.room?.localSolo) this.#link(s, false);
     return this.status(s);
   }
 
   #driver(s, data) {
-    return data && online(s) && !expired(s, this.now) && (s.state === 'WAITING' || s.state === 'RUNNING') && !s.seat.respawnAt
+    return data && online(s) && !s.room?.localSolo && !s.room?.localTrial
+      && !expired(s, this.now) && (s.state === 'WAITING' || s.state === 'RUNNING') && !s.seat.respawnAt
       && data.connectionEpoch === s.connectionEpoch && data.phaseEpoch === s.room.phaseEpoch
       && data.lifeId === s.seat.lifeId && (data.roomId === undefined || data.roomId === s.room.roomId)
       && (data.matchId === undefined || data.matchId === s.room.matchId)
@@ -341,7 +395,8 @@ export class Lobby {
 
   status(s) {
     const { state, profile, room, seat, connectionEpoch, queueId, generation, error } = s;
-    const remainingMs = Math.min(GRACE, Math.max(0, Math.ceil(deadline(s) - this.now)));
+    const until = room?.localSolo ? s.soloAt + GRACE : deadline(s);
+    const remainingMs = Math.min(GRACE, Math.max(0, Math.ceil(until - this.now)));
     const base = { state, profile, connectionEpoch, queueId, generation, remainingMs, error };
     if (state === 'QUEUED') {
       const waitMs = s.reserved ? 0 : Math.max(0, this.window.startAt - this.now)
@@ -356,6 +411,7 @@ export class Lobby {
     const { roomId, matchId, roomCode, phase, phaseEpoch, alive, total, roomEventSeq, rosterRevision } = room;
     return {
       ...base, roomId, matchId, roomCode, phase, phaseEpoch, alive, total, roomEventSeq, rosterRevision,
+      localTrial: room.localTrial, localSolo: room.localSolo,
       seatId: seat.seatId, lifeId: seat.lifeId, tick: room.world.tick, status: statusOf(seat),
       startInMs: Math.max(0, Math.ceil(room.startAt - this.now)),
       acceptedThroughInputSeq: seat.lastInputSeq, includedThroughEventSeq: roomEventSeq,
@@ -399,23 +455,35 @@ export class Lobby {
     room.phaseEpoch++;
     room.simAt = room.startAt;
     const newSeed = seed();
-    room.world = createWorld(newSeed === room.world.seed ? newSeed % 2147483646 + 1 : newSeed);
+    const launchSeed = newSeed === room.world.seed ? newSeed % 2147483646 + 1 : newSeed;
     room.alive = room.total = room.seats.size;
+    room.localTrial = false;
+    room.localSolo = this.localSingle && room.total === 1;
+    room.world = room.localSolo ? localWorld(launchSeed, false) : createWorld(launchSeed);
     const fleet = [];
     const entries = [];
+    let soloAuth;
     for (const seat of room.seats.values()) {
-      resetVessel(room, seat, fleet);
-      fleet.push(seat.sim);
+      if (room.localSolo) {
+        localSeat(seat);
+        seat.session.soloAt = this.now;
+        soloAuth = seat.session.soloAuth;
+        this.sessions.delete(seat.session);
+        this.rooms.delete(room.roomId);
+      } else {
+        resetVessel(room, seat, fleet);
+        fleet.push(seat.sim);
+      }
       seat.session.state = 'RUNNING';
       entries.push({ ...seat.profile, seatId: seat.seatId, resultToken: seat.session.resultToken });
     }
     if (this.store) this.#write(room, this.store.begin({
-      matchId: room.matchId, roomId: room.roomId, seed: room.world.seed, entries
+      matchId: room.matchId, roomId: room.roomId, seed: room.world.seed, entries, soloAuth
     }));
     room.rosterRevision++;
     this.#event(room, { type: 'MatchStart', seed: room.world.seed, alive: room.alive, total: room.total,
       rosterRevision: room.rosterRevision, entries: this.roster(room) });
-    this.#roster(room, false);
+    if (!room.localSolo) this.#roster(room, false);
   }
 
   async #readBack(room, settled) {
@@ -592,6 +660,10 @@ export class Lobby {
       if (!active(room)) continue;
       const until = room === this.waiting ? Math.min(this.now, room.startAt) : this.now;
       const goal = elapsedTicks(until - room.simAt);
+      if (room.localTrial) {
+        room.world.tick = goal;
+        continue;
+      }
       let used = 0;
       while (room.world.tick < goal && used < this.maxSteps && active(room)) {
         this.#step(room);

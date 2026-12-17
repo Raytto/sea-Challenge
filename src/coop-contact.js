@@ -7,7 +7,7 @@ import {deckImpact} from './encounters.js';
 const {abs,cos,sin,sqrt,min,max,ceil,round}=Math;
 const fix=n=>round(1e6*n)/1e6;
 const limit=(n,a,b)=>min(b,max(a,n));
-const MASS={galleon:16,yacht:7,kayak:.72,speed:2.25,panel:.65,surf:.35};
+const MASS={galleon:16,yacht:7,kayak:.72,speed:2.25,panel:.65,surf:.35,swim:.27};
 const release=.22;
 
 export function traceHull(s,f={}) {
@@ -263,14 +263,14 @@ function damage(v,impact,other) {
   if(!stress) return;
   const local=fix((3.2*stress+.009*impact.vn)/s.hardness);
   const p=s.parts;
-  p[part]=fix(max(0,p[part]-local));
-  if(part==='stern'||s.id==='kayak') {
+  if(s.id!=='swim') p[part]=fix(max(0,p[part]-local));
+  if(s.id!=='swim'&&(part==='stern'||s.id==='kayak')) {
     p.drive=fix(max(0,p.drive-local*(s.id==='kayak'?.85:.69)));
     p.rudder=fix(max(0,p.rudder-local*.82));
   }
   if(s.rig||s.cabin) deckImpact(s,side,along,stress*1.54);
   s.health=fix(max(0,s.health-loss));
-  s.flood=fix(min(1,s.flood+loss*(.29+.17*(1-p[part]))));
+  if(s.id!=='swim') s.flood=fix(min(1,s.flood+loss*(.29+.17*(1-p[part]))));
   s.hit=max(s.hit,min(1,stress*1.64));
   if(!s.cabin?.knocked) s._rollV=fix(s._rollV-side*min(4.5,stress*3.2));
   s._pitchV=fix(s._pitchV-along*min(2.1,stress*1.75));

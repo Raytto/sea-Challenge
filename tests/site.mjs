@@ -44,7 +44,7 @@ test('A01/A15/A16/A17 · two boards share a code while classic and cooperation s
   assert.ok(html.includes('name="sc-cooperation" content="'+coopRules+'"'));
   const health=await get('/coop/v1/health');
   assert.ok(health.accepting&&health.ok);assert.equal(health.rules,coopRules);
-  assert.deepEqual(playable,['galleon','yacht','kayak','speed','panel','surf']);
+  assert.deepEqual(playable,['galleon','yacht','kayak','speed','panel','surf','swim']);
   for(const id of playable){
     assert.deepEqual((await get('/api/board?ship='+id)).rows,[]);
     assert.deepEqual((await get('/coop/v1/board?ship='+id+'&scope=all')).rows,[]);

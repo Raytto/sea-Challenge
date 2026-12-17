@@ -10,6 +10,7 @@ import {performance,monitorEventLoopDelay} from 'node:perf_hooks';
 import {Lobby} from './server/coop-lobby.mjs';
 import {Replicator} from './server/coop-net.mjs';
 import {CoopError,openCoopStore} from './server/coop-store.mjs';
+import {SoloVerifier} from './server/coop-solo.mjs';
 import {coopRules} from './server/coop-rules.mjs';
 import {VERSION,readInput} from './src/coop-wire.js';
 
@@ -32,11 +33,12 @@ function json(res,status,body){
 }
 
 const object=o=>o&&typeof o==='object'&&!Array.isArray(o);
-async function body(req,keys){
+async function body(req,keys,maximum=2048){
   need(/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')&&!req.headers['content-encoding']);
+  need(Number(req.headers['content-length']||0)<=maximum,'TOO_LARGE',413,'请求过长');
   const list=[];let n=0;
   for await(const part of req){
-    n+=part.length;need(n<=2048,'TOO_LARGE',413,'请求过长');list.push(part);
+    n+=part.length;need(n<=maximum,'TOO_LARGE',413,'请求过长');list.push(part);
   }
   let x;try{x=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(list)))}catch{need(false)}
   need(object(x)&&Object.keys(x).every(k=>keys.includes(k)));
@@ -65,7 +67,11 @@ export async function createCoopServer({
   database=':memory:',classic,origin,trustProxy=false,gateFile,root=null,
   now=()=>performance.now(),automatic=true,testing={},onCycle
 }={}){
-  const store=await openCoopStore({filename:database,classicFilename:classic,rules:coopRules});
+  const wallOrigin=Date.now()-now();
+  const store=await openCoopStore({filename:database,classicFilename:classic,rules:coopRules,
+    clock:()=>Math.floor(wallOrigin+now())});
+  const solo=new SoloVerifier(store);
+  let nextExpiry=0;
   const sessions=new Map(),members=new WeakMap(),tickets=new Map(),buckets=new Map();
   const stats={inBytes:0,inFrames:0,outBytes:0,outFrames:0,peakBacklog:0,dropped:0,late:0,
     sendPeak:0,pauses:0,reopened:0,byType:Object.create(null),frames:Object.create(null)};
@@ -86,7 +92,13 @@ export async function createCoopServer({
     stats.byType[type]=(stats.byType[type]||0)+size;stats.frames[type]=(stats.frames[type]||0)+1;
     ws.send(bytes);return true;
   }
-  const push=(s,...args)=>sendSocket(members.get(s)?.ws,...args);
+  const push=(s,msg,type,optional)=>{
+    const ws=members.get(s)?.ws;
+    const sent=sendSocket(ws,msg,type,optional);
+    // Deliver a single launch descriptor, then stop control and heartbeats.
+    if(sent&&type==='baseline'&&msg.status?.localSolo)ws.close(1000);
+    return sent;
+  };
   const net=new Replicator(push);
   const lobby=net.lobby=new Lobby({...testing,store,rules:coopRules,now:now(),
     emit:net.emit.bind(net),onStep:net.step.bind(net)});
@@ -121,11 +133,15 @@ export async function createCoopServer({
   const sweep=t=>{
     lobby.pause(blocked());
     net.observe();
+    if(store.soloPending&&t>=nextExpiry){
+      nextExpiry=t+60000;
+      store.expireSolo().catch(()=>{lobby.storageErrors++});
+    }
     for(const [id,x] of tickets)if(t>x.expires)tickets.delete(id);
     for(const [ip,bucket] of buckets)if(t-bucket.at>120000)buckets.delete(ip);
     for(const [id,p] of sessions){
       const s=p.session;
-      if(s.state==='PENDING'&&t-p.created>30000||!p.ws&&
+      if(s.state==='PENDING'&&t-p.created>30000||s.room?.localSolo&&t-s.soloAt>7200000||!p.ws&&
         (s.state==='LEFT'||s.state==='EXPIRED'||s.state==='FINISHED')&&t-p.touched>180000){
         if(p.ticket)tickets.delete(p.ticket);
         sessions.delete(id);members.delete(s);
@@ -149,7 +165,8 @@ export async function createCoopServer({
       const t=now();
       pump(t);
       if(t-last>=225){sweep(t);last=t}
-      clock=setTimeout(drive,lobby.rooms.size?5:35);
+      const simulating=lobby.rooms.size>(lobby.waiting?.localTrial?1:0);
+      clock=setTimeout(drive,simulating?5:35);
     };
     clock=setTimeout(drive,5);
   }
@@ -189,7 +206,7 @@ export async function createCoopServer({
       // Request ids are not credentials. Same nonce from another tab may
       // never authorize a seat belonging to somebody else.
       need(typeof data.requestId==='string'&&/^[\w-]{8,64}$/.test(data.requestId));
-      const s=lobby.create({...data,requestId:hash(id+':'+data.requestId)});
+      const s=lobby.create({...data,requestId:hash(id+':'+data.requestId)},id);
       p={session:s,created:t,touched:t,ws:null,payload:canonical,pingId:0};
       sessions.set(id,p);members.set(s,p);
     }
@@ -214,7 +231,7 @@ export async function createCoopServer({
   }
   function liveResult(p,matchId){
     const s=p?.session;
-    if(!s?.room||s.room.matchId!==matchId||!s.seat)return null;
+    if(!s?.room||s.room.localSolo||s.room.matchId!==matchId||!s.seat)return null;
     return {matchId,phase:s.room.phase,result:s.seat.result,rows:lobby.standings(s.room),seatId:s.seat.seatId};
   }
   async function http(req,res){
@@ -231,7 +248,7 @@ export async function createCoopServer({
       need((!source||source===browserOrigin(req,origin))&&(!req.headers['sec-fetch-site']||
         ['same-origin','none'].includes(req.headers['sec-fetch-site'])),'ORIGIN',403,'请从游戏页面加入');
       const pathId=path.slice(9),post=req.method==='POST',query=url.searchParams;
-      const route=pathId.match(/^matches\/([\w-]{1,96})\/(result|publish)$/);
+      const route=pathId.match(/^matches\/([\w-]{1,96})\/(result|publish|finish)$/);
       if(!post&&req.method==='GET'&&pathId==='health'){
         const ok=await store.health();
         json(res,200,{ok:!!ok,rules:coopRules,version:VERSION,accepting:!blocked()});
@@ -260,6 +277,9 @@ export async function createCoopServer({
           if(pathId==='queue/cancel')lobby.cancel(s,data,t);
           else{
             need(s.state!=='QUEUED','QUEUE_ONLY',409,'请使用取消排队');
+            if(s.room?.localSolo){
+              await store.leaveSolo({matchId:s.room.matchId,resultToken:s.resultToken,authHash:s.soloAuth});
+            }
             lobby.leave(s,t);
           }
         }
@@ -271,7 +291,23 @@ export async function createCoopServer({
         json(res,200,await store.board({ship:query.get('ship'),scope:query.get('scope')||'all',matchId:matchId||undefined,resultToken}));
         return;
       }
-      if(route&&post===(route[2]==='publish')){
+      if(route&&post&&route[2]==='finish'){
+        const matchId=route[1],resultToken=forResult(req),authHash=keyOf(req);
+        checkRate(req,24);
+        const trajectory=await body(req,['ticks','inputs'],1024*1024);
+        const outcome=await solo.finish({matchId,resultToken,authHash},trajectory);
+        const p=sessions.get(authHash);
+        if(p?.session.room?.matchId===matchId){
+          p.session.state='FINISHED';
+          p.session.seat.result=outcome.result;
+          p.session.room.phase='CLOSED';
+          p.session.room.alive=0;
+          p.session.room.world.tick=outcome.tick;
+          p.touched=now();
+        }
+        json(res,200,{...outcome,pending:false});return;
+      }
+      if(route&&route[2]!=='finish'&&post===(route[2]==='publish')){
         const matchId=route[1],resultToken=forResult(req);
         if(post){
           const x=await body(req,['requestId','scope']);
@@ -283,7 +319,7 @@ export async function createCoopServer({
         let saved;
         try{saved=await store.result({matchId,resultToken})}
         catch(e){if(!live)throw e}
-        json(res,200,{...saved,...live,pending:!saved?.result&&!!live?.result});return;
+        json(res,200,{...saved,...live,pending:!saved?.result&&(!!live?.result||solo.jobs.has(matchId))});return;
       }
       need(false,'NOT_FOUND',404);
     }catch(e){
@@ -346,7 +382,8 @@ export async function createCoopServer({
         if(binary){
           const a=readInput(bytes);
           need(a,'INPUT_INVALID');
-          need((s.state==='WAITING'||s.state==='RUNNING')&&s.seat,'NOT_DRIVING',403,'当前只能观战');
+          need((s.state==='WAITING'||s.state==='RUNNING')&&s.seat&&!s.room.localTrial&&!s.room.localSolo,
+            'NOT_DRIVING',403,'当前无需上传操舵');
           need(a.mask<=31||s.profile.ship==='galleon','INPUT_INVALID');
           const accepted=lobby.input(s,{...a,connectionEpoch:epoch});
           if(!accepted&&(a.seq>s.seat.lastInputSeq&&a.phaseEpoch===s.room.phaseEpoch&&a.lifeId===s.seat.lifeId))
@@ -381,8 +418,11 @@ export async function createCoopServer({
   });
   function metrics(){
     const mem=process.memoryUsage();
+    let live=0;
+    for(const {session:s} of sessions.values())if(s.state==='PENDING'||lobby.sessions.has(s))live++;
     return {...stats,net:{...net.traffic,peers:[...net.traffic.peers]},rooms:lobby.rooms.size,
-      sockets:gateway.clients.size,sessions:sessions.size,queue:lobby.queue.length,
+      sockets:gateway.clients.size,sessions:live,retained:sessions.size-live,queue:lobby.queue.length,
+      soloPending:store.soloPending,soloVerifying:solo.jobs.size,soloReplays:solo.replays,
       rss:mem.rss,heap:mem.heapUsed,loop99:trace.percentile(99)/1e6,gate:blocked(),storageErrors:lobby.storageErrors,reviewErrors:lobby.reviewErrors};
   }
   function drain(flag=true){draining=flag;sweep(now())}
@@ -394,7 +434,7 @@ export async function createCoopServer({
     gateway.close();
     server.closeAllConnections();
     await closing;
-    lobby.abort();await lobby.drain();await store.close();
+    lobby.abort();await lobby.drain();await solo.close();await store.close();
   }
   return {server,lobby,store,net,metrics,drain,pump,sweep,close:()=>closed??=stop()};
 }

@@ -18,8 +18,9 @@ export const SHIPS = {
   speed: {name:'快艇',             length:8,   beam:2.55, maxSpeed:22.8,thrust:7.1,  yaw:1.06, yawLag:0.30, fragility:1.00, pump:0.015},
   sail:  {name:'小型帆船',         length:9.2, beam:3.1,  maxSpeed:8.8, thrust:2.15, yaw:0.84, yawLag:0.43, fragility:0.97, pump:0.012},
   yacht: {name:'私人游艇',         length:16,  beam:4.6,  maxSpeed:16.4,thrust:3.7,  yaw:0.68, yawLag:0.56, fragility:0.84, pump:0.019},
-  panel: {name:'泰坦尼克号门楣板', length:2.60,beam:1.30, maxSpeed:2.65,thrust:1.34, yaw:1.27, yawLag:0.21, fragility:1.40, pump:0.011},
+  panel: {name:'ROSE 版',          length:2.60,beam:1.30, maxSpeed:2.65,thrust:1.34, yaw:1.27, yawLag:0.21, fragility:1.40, pump:0.011},
   surf:  {name:'冲浪板',           length:2.45,beam:0.64, maxSpeed:8.4, thrust:4.7,  yaw:1.56, yawLag:0.17, fragility:1.12, pump:0.032},
+  swim:  {name:'自由泳',           length:1.98,beam:0.62, maxSpeed:2.35,thrust:1.62, yaw:1.96, yawLag:0.18, fragility:1.22, pump:0},
 };
 
 const DT = 1/60, TAU = Math.PI*2;
@@ -310,6 +311,8 @@ function seaState(level,t) {
 
 function optimal(s,hull) {
   if (s.id==='surf') return 3.3+.25*s.intensity+s.stance*(1.18+.94*s.intensity);
+  if (s.id==='panel'&&s.lostAt>=0) return hull.maxSpeed*(.66-.155*s.intensity)*.84;
+  if (s.id==='swim') return 1.86-.18*s.intensity;
   return hull.maxSpeed*(0.66-0.155*s.intensity);
 }
 
@@ -333,9 +336,11 @@ export function createSim(id,seed,level=0,world=null) {
     _sweep:0,_strokeTurn:0,_blade:0,
     _windSide:noise(seed,3)<0.5 ? -1 : 1,_power:0,_broach:0,
   };
-  if (id==='panel'||id==='surf') {
+  if (id==='panel'||id==='surf'||id==='swim') {
     s.stance=0;s.balance=1;s.lean=0;
   }
+  if (id==='panel') {s.lostAt=-1;s.lossSide=1;}
+  if (id==='swim') s.stroke=0;
   if (id==='yacht') s.cabin={
     table:1,bench:1,seats:1,arch:1,glass:1,roof:1,water:0,side:0,listSide:0,
     glassSide:0,heelTime:0,knocked:false,righting:false,knockTime:0,rescue:0,
@@ -429,7 +434,9 @@ function input(s,mask) {
   s.brace=fixed(s.brace+((engaged ? 1 : 0)-s.brace)*(engaged ? 0.32 : 0.086));
   s.steer=fixed(s.steer+(turn-s.steer)*(kayak ? 0.21 : 0.145));
   const liveDrive=s.parts.drive>0;
-  if (s.stance!==undefined) {
+  if (s.id==='swim') {
+    frontCrawl(s,lever,turn,engaged);
+  } else if (s.stance!==undefined) {
     paddleBoard(s,lever,turn,liveDrive);
   } else if (kayak) {
     // A tap commits to one stroke. Add acceleration only while the blade is
@@ -461,6 +468,28 @@ function input(s,mask) {
     s._power=s.throttle;
   }
   return lever;
+}
+
+// A single phase drives both arm pulls, the kick rhythm and side breathing.
+// Zero is left hand entry, .5 is right hand entry. Keep a slow sculling
+// cycle when coasting and streamline into a short dive on a fresh brace.
+function frontCrawl(s,lever,turn,engaged) {
+  s.stance=fixed(clamp(s.stance+DT*(engaged?3.2:-2.6)));
+  const depth=smooth(s.stance);
+  const demand=lever<0?-.38:lever;
+  s.throttle=fixed(s.throttle+.16*(demand-s.throttle));
+  const effort=abs(s.throttle);
+  const cadence=(.22+.76*effort+.11*abs(turn))*(.81+.19*s.balance);
+  s.stroke=fixed(s.stroke+DT*cadence)%1;
+  s.strokeSide=s.stroke<.5?-1:1;
+  s.paddleDir=s.throttle<0?-1:1;
+  s._strokeTurn=turn;s._sweep=effort;
+  const phase=TAU*s.stroke;
+  s.lean=fixed(cos(phase-1.11)*(1-depth));
+  s._blade=fixed(turn*effort);
+  const pull=.90+.26*cos(2*phase-3.7)+.055*cos(6*phase);
+  const drive=pull*(1-depth)+.64*depth;
+  s._power=fixed(s.throttle*drive*(.63+.37*s.balance));
 }
 
 // The approaching face compresses the rider's legs. Once committed, the
@@ -504,7 +533,8 @@ function paddleBoard(s,lever,turn,live) {
   }
   s.throttle=fixed(kick*(1-feet)+feet*lever);
   const riding=(lever<0?-.12:.80+.35*s.intensity+.26*lever)*(.56+.44*s.balance);
-  s._power=fixed((surf?.47:1.43)*kick*(1-feet)+feet*riding);
+  const paddling=surf?.47:s.lostAt>=0?1.02:1.43;
+  s._power=fixed(paddling*kick*(1-feet)+feet*riding);
   const load=turn*(.22+.56*s.stance)+sin(s.roll)*.50;
   s.lean=fixed(clamp(s.lean+.14*(load-s.lean),-1,1));
 }
@@ -577,7 +607,12 @@ function navigate(s,hull,mask) {
   if (s.cabin) accel-=s.speed*(0.62*ventilated+0.13*s.cabin.water);
   accel+=s._side*s.yawRate - sin(s.pitch)*(kayak||board ? 0.67 : sail ? 1.0 : 2.1);
   if (s.id==='surf') accel-=(1-s.stance)*max(0,s.speed-4.25)*.88;
+  // A sudden reversal at speed can pull the board out of the second
+  // rider's hands. Measure the actual change, including the speed limit.
+  const previous=s.speed;
   s.speed=fixed(clamp(s.speed+accel*DT,-scale*0.46,scale*1.08));
+  if(s.id==='panel'&&abs(s.speed-previous)*(1-.90*s.brace)>2.30*DT)
+    loseCompanion(s,s.strokeSide);
   // Rotating the hull does not rotate all of its momentum. The keel
   // gradually cancels sideslip, with noticeably looser grip on fast craft.
   const grip= (sail ? 5.2 : kayak ? 3.3 : 4.2)*(0.71+0.29*p.rudder);
@@ -617,12 +652,13 @@ export function floatHull(s,h,initial=false) {
   const ratio=s.speed/h.maxSpeed;
   const planing=(s.id==='speed' || s.id==='rib') ? smooth(clamp(ratio*1.65)) :
     s.id==='surf' ? s.stance*smooth(clamp(ratio*1.45)) : 0;
-  const pitching=atan((bow-stern)/(2*l)) + planing*(0.063+0.029*s.throttle)
+  const submerge=s.id==='swim'?smooth(s.stance):0;
+  const pitching=atan((bow-stern)/(2*l))*(1-.61*submerge) + planing*(0.063+0.029*s.throttle)
     + (p.bow-p.stern)*0.055;
   const heel=s.id==='sail' ? sin(s.windHeading-s.heading)*s.throttle*(0.17+0.39*s.intensity) : 0;
   const bank=-s.yawRate*ratio*(0.051*h.maxSpeed)/(1+0.15*h.maxSpeed);
   const rail=s.id==='surf' ? -.20*s.lean*s.stance*(1-.44*s.brace) : 0;
-  const rolling=atan((right-left)*cos(pitching)/(2*b))+bank+heel+rail
+  const rolling=atan((right-left)*cos(pitching)/(2*b))*(1-.68*submerge)+bank+heel+rail
     + (p.starboard-p.port)*(0.12+0.20*s.flood)+(s.rig ? s.rig.list : 0);
   if (initial) {
     s.pitch=fixed(pitching);
@@ -678,6 +714,7 @@ export function floatHull(s,h,initial=false) {
   const volumeLost=0.09*(2-p.bow-p.stern)+0.13*(2-p.port-p.starboard);
   const draft=(s.flood*0.48+volumeLost)*b;
   s.y=fixed(surface+s._heave+0.043*b*planing-draft);
+  if (s.id==='swim') s.y=fixed(surface+.64*s._heave-1.60*submerge);
   if (s.cabin) {
     const c=s.cabin;
     const sink=b*c.water*(0.41+0.32*c.water)*(1-0.30*sin(s.roll)**2);
@@ -924,9 +961,90 @@ function impact(s,hull) {
       ? (s.brace>0.55 ? 'perfect' : 'good')
       : tail>0.6 ? 'stern' : beam>0.34 ? 'beam' : overspeed>0.12 ? 'fast'
       : stall>0.15 ? 'slow' : 'glancing'};
+  clearCrest(s);
+}
+
+function clearCrest(s) {
   s._pastWave=s._wave;
   s._next--;
   s._wave=packet(s,s._next);
+}
+
+// The swimmer has stamina and oxygen, but no hull, deck or breakable
+// body parts. Submerging before the crest reduces both the impulse and
+// the splash over the face. A late key press cannot dodge a passed wave.
+function swimCrest(s) {
+  const angle=wrap(-atan(bendDX(s._wave,s.x))-s.heading);
+  const face=cos(angle),side=sin(angle),beam=side*side;
+  const ratio=s.speed/s.optimal,stall=clamp(1-ratio);
+  const height=heightAt(s,s._wave,s.x),giant=s._wave.giant;
+  const depth=smooth(s.stance);
+  const sea=.30+.88*s.intensity+.0038*height+(giant?.15:0);
+  const exposure=.078+.11*stall+.064*beam+.059*max(0,-face)+.036*max(0,ratio-1.16);
+  // A swimmer carrying speed can pass under the lip. Diving in place
+  // leaves more of the body exposed to the returning current.
+  const finesse=s._primed&&s._braceTicks>=18&&s._braceTicks<=50&&face>.84&&ratio>.64?1:0;
+  const loss=fixed(sea*exposure*(1-(.83-.29*stall)*depth)*(1-.46*finesse));
+  const braced=depth>.66;
+  s.event={kind:'impact',tick:s.tick,broken:[],loss,angle,finesse,braced,
+    height,giant,speed:s.speed,optimal:s.optimal,number:1-s._next,
+    quality:braced?'perfect':face<0?'stern':beam>.34?'beam':stall>.32?'slow':'good'};
+  s.health=fixed(max(0,s.health-loss));
+  s.balance=fixed(clamp(s.balance-loss*.78));
+  s.hit=clamp(loss*3.1);
+  s.speed=fixed(s.speed*(1-min(.65,1.25*loss)));
+  s._broach=fixed(s._broach-side*loss*2.4);
+  s._rollV=fixed(s._rollV+side*loss*7);
+  s._pitchV=fixed(s._pitchV-face*loss*3.3);
+  clearCrest(s);
+}
+
+function finishSwim(s) {
+  const depth=smooth(s.stance),effort=abs(s.throttle);
+  const air=smooth(clamp((abs(s.lean)-.44)/.56))*clamp(1-depth*5);
+  const inhale=.53*air*(1-.46*s.intensity);
+  const demand=.012+.023*effort+.012*s.intensity+depth*(.36+.06*effort);
+  const fatigue=(.0048+.0015*effort+.003*s.intensity+.002*abs(s.steer))*clamp(2.9*s.intensity);
+  const strike=s.strike?.tick===s.tick?s.strike:null;
+  const bump=s.collision?.tick===s.tick?s.collision.loss:0;
+  if (strike) {
+    // The common arm resolves one impulse against the support capsule.
+    // Discard its material-cut record before rendering or replication.
+    strike.broken=[];
+    s.strikes.length=0;
+    for(const part in s.parts) s.parts[part]=1;
+  }
+  s.flood=0;
+  if(s.balance>0) s.balance=fixed(clamp(s.balance+DT*(inhale-demand)-.36*bump-.28*(strike?.force||0)));
+  s.health=fixed(max(0,s.health-DT*fatigue));
+  if(!s.balance) s.reason='氧气耗尽，没能及时换气';
+  else if(!s.health) s.reason=strike?'触腕击中，体力耗尽':'体力耗尽，无法继续游动';
+  s.dead=!!s.reason;
+}
+
+function loseCompanion(s,side) {
+  if(s.lostAt>=0||!s.health||s.flood>=1) return;
+  s.lostAt=s.tick;
+  s.lossSide=side;
+}
+
+// One companion, one loss. Combine the acceleration of a tight turn,
+// rapid heave and angular motion with instantaneous wave/contact loads.
+// The remaining rider has a brief chance to get a new hold on the panel.
+function companion(s,loss) {
+  if(s.lostAt>=0||!s.health||s.flood>=1) return;
+  const wave=s.event?.tick===s.tick?s.event:null;
+  const arm=s.strike?.tick===s.tick?s.strike:null;
+  const contact=s.collision?.tick===s.tick?s.collision:null;
+  const lip=s.breaker?.tick===s.tick?s.breaker:null;
+  const jerk=max(abs(s.speed*s.yawRate)/2.68,abs(s._rollV)/4,
+    abs(s._rise)/24+.09*abs(s._pitchV));
+  const wash=wave?wave.height*.055+.37*abs(sin(wave.angle)):0;
+  const shock=max(jerk,wash)*(1-.90*s.brace);
+  const blow=max((arm?.force||0)*10,(contact?.loss||0)*10,(lip?.force||0)*11);
+  if(max(shock,blow,loss*2.2)<1&&loss<s.balance) return;
+  loseCompanion(s,-(contact?.side||arm?.side||Math.sign(sin(wave?.angle||0))
+    ||Math.sign(s._rollV)||Math.sign(s.yawRate)||1));
 }
 
 // The rider and the board have independent limits. A plank can be sound
@@ -962,7 +1080,12 @@ function balanceBoard(s) {
   if (s.breaker?.tick===s.tick) loss+=s.breaker.force*.76;
   if (s.strike?.tick===s.tick) loss+=s.strike.force*(.56+.18*s.stance);
   if (s.collision?.tick===s.tick) loss+=s.collision.loss*(1.1+.32*s.stance);
-  s.balance=fixed(clamp(s.balance+DT*rest-loss));
+  if (!surf) companion(s,loss);
+  if (!surf&&s.lostAt>=0) {
+    const age=s.tick-s.lostAt;
+    const grip=s.balance+.8*DT*rest-loss-(age===0?.14:0);
+    s.balance=fixed(clamp(grip,age<90?.18:0,.78));
+  } else s.balance=fixed(clamp(s.balance+DT*rest-loss));
 }
 
 function ingress(s,h) {
@@ -984,10 +1107,10 @@ function ingress(s,h) {
   s.flood=clamp(fixed(s.flood+DT*(wash+leak*(0.42+0.58*s.intensity)-pump)));
   if (s.rig) rigFlood(s);
   if (s.cabin) s.cabin.reserve=clamp(fixed(1-s.flood-0.66*s.cabin.water-0.34*s.cabin.water**3));
-  if (s.balance===0) s.reason=s.id==='surf'?'失去平衡，从冲浪板上跌落':'没能抓牢门楣板，脱手落水';
-  else if (s.stance!==undefined&&s.health<=0) s.reason=s.id==='surf'?'冲浪板折断':'门楣板破裂，无法继续漂浮';
+  if (s.balance===0) s.reason=s.id==='surf'?'失去平衡，从冲浪板上跌落':'没能抓牢板沿，脱手落水';
+  else if (s.stance!==undefined&&s.health<=0) s.reason=s.id==='surf'?'冲浪板折断':'木板破裂，无法继续漂浮';
   else if (s.stance!==undefined&&s.flood>=1) s.reason='板身浸水，失去浮力';
-  else if (s.stance!==undefined&&s.capsizing&&abs(s.roll)>=1.59) s.reason='横浪掀翻了'+(s.id==='surf'?'冲浪板':'门楣板');
+  else if (s.stance!==undefined&&s.capsizing&&abs(s.roll)>=1.59) s.reason='横浪掀翻了'+(s.id==='surf'?'冲浪板':'木板');
   else if (s.strike?.tick===s.tick && s.health<=0) {
     s.reason=s.strike.kind==='slam'?'克苏鲁的触腕抽碎了船体':'克苏鲁的触腕扫断了受损的龙骨';
   } else if(s.breaker?.tick===s.tick && s.health<=0) s.reason='翻卷的浪头砸穿了甲板';
@@ -1017,11 +1140,16 @@ export function beginStep(s,mask) {
 }
 
 export function crossSea(s,hull,collect=false) {
+  if (s.id==='swim') {
+    if (distance(s)<=0) swimCrest(s);
+    return;
+  }
   strikeDeck(s,hull);
   if (distance(s)<=0 && (collect || s.health>0)) impact(s,hull);
 }
 
 export function finishStep(s,hull) {
+  if (s.id==='swim') return finishSwim(s);
   if (s.cabin) cabinDamage(s);
   if (s.stance!==undefined) balanceBoard(s);
   ingress(s,hull);

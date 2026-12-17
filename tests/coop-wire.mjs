@@ -41,7 +41,7 @@ test('30 vessels occupy 992 public bytes and driver corrections stay private',()
     assert.ok(Math.abs(v.y-s.y)<.0001);
     assert.ok(Math.abs(v._side-s._side)<.00501);
     assert.ok(Math.abs(v.windHeading-s.windHeading)<.00006);
-    if(s.id==='panel'||s.id==='surf'){
+    if(s.id==='panel'||s.id==='surf'||s.id==='swim'){
       for(const key of ['stance','lean','balance']){
         assert.ok(Math.abs(b[key]-s[key])<.072);
         assert.ok(Math.abs(v[key]-s[key])<.0041);
@@ -64,4 +64,22 @@ test('imminent contact elevates ahead of the next 1Hz update, falls back with hy
   b.x=27;assert.equal(tier(14),10);
   b.x=205;b.vx=23;assert.equal(tier(48),10);
   assert.equal(tier(105),5);assert.equal(tier(140),1);
+});
+
+test('a rescue partner is not restored when an observer arrives during the splash or after a long gap',()=>{
+  for(const lostAt of [-1,0,101,449,510,599,600])for(const lossSide of [-1,1]){
+    const s=Object.assign(createSim('panel',7),{lostAt,lossSide,tick:600});
+    s.parts.port=0;s.balance=.785;
+    const a={sim:s,seatId:1,session:{connected:true},lifeId:1,mask:0};
+    const room={phaseEpoch:2,alive:1,world:{tick:s.tick}};
+    const publicFrame=stateBytes(room,null,[a],WATCH),privateFrame=stateBytes(room,a,[]);
+    assert.equal(publicFrame.length,64);assert.equal(privateFrame.length,128);
+    const b=readState(publicFrame).boats[0],self=createSim('panel',7);
+    correctShip(self,readState(privateFrame).own);
+    assert.equal(self.lostAt,lostAt);
+    assert.equal(b.lostAt,lostAt<0?-1:Math.max(89,lostAt));
+    assert.equal(b.lossSide,lostAt>=0?lossSide:1);
+    assert.equal(self.lossSide,b.lossSide);
+    assert.equal(b.stance,0);assert.ok(b.damageFlags&2);assert.ok(Number.isFinite(self._tipped));
+  }
 });

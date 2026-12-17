@@ -3,7 +3,7 @@ import {avatar,avatarLabel} from './coop-avatar.js';
 import {remoteFleet,topOf,waterline} from './coop-remote.js';
 import {timing} from './encounters.js';
 import {SHIPS,water} from './sim.js';
-import {isBoard} from './catalog.js';
+import {isBoard,isRider} from './catalog.js';
 
 const max=Math.max,min=Math.min,hypot=Math.hypot,abs=Math.abs,cos=Math.cos,sin=Math.sin,
   PI=Math.PI,ceil=Math.ceil,round=Math.round;
@@ -209,14 +209,16 @@ function safeScreen(w,h,watch){
 
 function watchCamera(camera,home){
   const goal=new T.Vector3(),offset=new T.Vector3(),eye=new T.Vector3(),before=new T.Vector3();
-  let descent=1,initialized=false;
+  let descent=1,initialized=false,tracked=null,basePitch=1.08;
   return {
+    get tracked(){return tracked},
+    get basePitch(){return basePitch},
     clear(land){
       if(land&&initialized){
         before.copy(camera.position).sub(home).clampLength(20,105);
         before.y=max(16,before.y);descent=0;
       }else descent=1;
-      initialized=false;
+      initialized=false;tracked=null;basePitch=1.08;
     },
     land(dt,quiet){
       if(descent>=1)return;
@@ -225,16 +227,18 @@ function watchCamera(camera,home){
       camera.lookAt(home);
     },
     place(s,data,dt,controls,area,quiet){
-      const focus=data.boats.find(b=>b.seatId===data.focus&&!b.dead);
+      const focus=data.boats.find(b=>b.seatId===data.focus&&!b.dead)||null;
+      tracked=focus;
       const {orbit,elev,zoom}=controls,w=innerWidth,h=innerHeight;
-      const board=isBoard(focus?.ship);
+      const swim=focus?.ship==='swim',board=isRider(focus?.ship);
       const yaw=orbit+(focus?(focus.heading||0)+(focus.ship==='surf'?.91:board?-.91:-.55):0);
-      const pitch=clamp((board?.43:focus?.55:1.08)+elev,.29,1.445);
+      basePitch=board?.43:focus?.55:1.08;
+      const pitch=clamp(basePitch+elev,focus?-75*PI/180:.29,81*PI/180);
       const fov=focus?54:45,tangent=Math.tan(fov*PI/360);
       let distance;
       if(focus){
         const hull=SHIPS[focus.ship];
-        const aim=board?(focus.ship==='panel'?.34:.615):topOf(focus)*.31;
+        const aim=swim?.21:board?(focus.ship==='panel'?.34:.615):topOf(focus)*.31;
         goal.set(focus.x,waterline(s,focus,true)+aim,focus.z);
         if(board){
           const fraction=area.w<.92*area.h?.43:.324;
@@ -323,7 +327,6 @@ export function createCoopFleet(scene,canvas,camera,home){
       if(delivered.size>96)delivered.delete(delivered.values().next().value);
     }
     if(reset)nextLayout=0;
-    if(layer.hidden)layer.hidden=false;
     const countdown=d.countdown??60;
     night=waiting?smooth(clamp(countdown/10,0,1)):0;
     return reset;
@@ -417,7 +420,8 @@ export function createCoopFleet(scene,canvas,camera,home){
     slot.near=near;
     const y=waterline(s,b,near)-sink*sink*(height+h.beam+2);
     bound.center.set(b.x,y+height*.36,b.z);
-    bound.radius=b.ship==='panel'?2.81:max(h.length*.65,height*.75);
+    const detached=b.ship==='panel'&&b.lostAt>=0&&(b.tick??s.tick)>=b.lostAt;
+    bound.radius=b.ship==='panel'?(detached?6.8:2.81):b.ship==='swim'?1.62:max(h.length*.65,height*.75);
     const visible=clip.intersectsSphere(bound);
     if(visible&&distance<885)fleet.put(b,y,near,distance,sink);
     if(b.dead){slot.label.hidden=slot.line.hidden=true;return}
@@ -426,11 +430,11 @@ export function createCoopFleet(scene,canvas,camera,home){
     slot.height=height>=slot.height?height:max(height,slot.height-dt*7.7);
     const a=b.heading||0,dx=sin(a)*h.length*.47,dz=-cos(a)*h.length*.47;
     const deck=h.beam*.34,slope=sin(b.pitch||0)*h.length*.47;
-    const head=b.ship==='panel'?project(b.x+1.56*sin(a)+.33*cos(a),y+.42+1.56*sin(b.pitch||0),b.z-1.56*cos(a)+.33*sin(a)):
+    const head=b.ship==='panel'&&!detached?project(b.x+1.56*sin(a)+.33*cos(a),y+.42+1.56*sin(b.pitch||0),b.z-1.56*cos(a)+.33*sin(a)):
       project(b.x+dx,y+deck+slope,b.z+dz);
     const stern=project(b.x-dx,y+deck-slope,b.z-dz);
     const center=project(b.x,y+deck,b.z);
-    const chin=isBoard(b.ship)?.56*(1-(b.stance||0)):0;
+    const chin=b.ship==='swim'?.72:isBoard(b.ship)?.56*(1-(b.stance||0)):0;
     const top=project(b.x+sin(a)*chin,y+max(deck,slot.height*max(.25,cos(b.roll||0)))+sin(b.pitch||0)*chin,b.z-cos(a)*chin);
     const highest=min(...[head,stern,top,center].filter(p=>!p.behind).map(p=>p.y));
     const anchor=borderPoint(center.x,center.y,center.behind,screen.area);
@@ -479,7 +483,7 @@ export function createCoopFleet(scene,canvas,camera,home){
     return proxy;
   }
   function paint(s,dt,quiet,dive=0){
-    layer.hidden=dive>.02;
+    if(layer.hidden!==(dive>.16))layer.hidden=dive>.16;
     camera.updateMatrixWorld();
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     clip.setFromProjectionMatrix(vp);
@@ -507,6 +511,7 @@ export function createCoopFleet(scene,canvas,camera,home){
     fleet.end();present();
   }
   return {set,clear,prepare,paint,get watch(){return watching},get active(){return !!data},
+    get tracked(){return shot.tracked},get basePitch(){return shot.basePitch},
     get night(){return night},get focused(){return !!focus},
     info:()=>({...fleet.info(),labels,compact,watching,focus,night,signals:marks.size})};
 }

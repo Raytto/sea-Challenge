@@ -66,7 +66,12 @@ test('A04 · bow, broadside and stern for every playable hull pairing',()=>{
       assert.deepEqual(ships.map(s=>s.seatId),[1,2]);
       assert.deepEqual(ships.map(s=>s.lifeId),[3,2]);
       assert.deepEqual(ships.map(s=>s.part),['bow',kind==='head'?'bow':kind==='side'?'port':'stern'],msg);
-      assert.ok(ships.every(s=>s.partAfter<1),msg);
+      for(const [index,ship] of ships.entries()) {
+        if([i,j][index]==='swim') {
+          assert.equal(ship.partAfter,1,msg);
+          assert.equal(ship.flood,0,msg);
+        } else assert.ok(ship.partAfter<1,msg);
+      }
       assert.ok(a.speed<A.maxSpeed&&b.vx>(kind==='head'?-B.maxSpeed:0),msg);
       for(const s of [a,b]) {
         const row=ships[s.seatId-1];

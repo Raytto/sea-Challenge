@@ -10,7 +10,7 @@ const sail=(s,to=300,mask=1)=>{
 
 test('reinforcement divides structural loss by three without scaling the wave',()=>{
   assert.equal(HULL_HARDNESS,3);
-  for (const ship of playable) {
+  for (const ship of playable.filter(ship=>ship!=='swim')) { // Only vessels have a reinforced hull.
     for (const mode of [0,3]){
       const s=createSim(ship,12,mode);
       assert.equal(s.hardness,3);
@@ -138,7 +138,7 @@ test('isolated rogue sets carry a broad shoulder without raising adjoining seas'
   assert.equal(free._pulse,0);
 });
 
-test('classic replay keeps twelve original and six board outcomes',()=>{
+test('classic replay keeps twelve original, six board and three swimmer outcomes',()=>{
   const cases=[[4996,200.005964,-437.568942],
     [6137,302.379306,-453.303524],
     [5050,145.169245,-445.106114],
@@ -151,12 +151,15 @@ test('classic replay keeps twelve original and six board outcomes',()=>{
     [6515,38.539502,-1633.417963],
     [6496,514.78892,-1478.516139],
     [7812,-629.918931,-1480.564347],
-    [7895,-10.408301,-87.323229],
-    [7327,25.582194,-96.054218],
-    [7947,-28.414327,-75.295423],
+    [8620,-9.859098,-53.357148],
+    [7394,19.260398,-60.947046],
+    [7067,-21.585929,-59.002501],
     [8867,29.214853,-434.831565],
     [8631,95.896713,-373.497327],
-    [10361,-28.820973,-343.999281]];
+    [10361,-28.820973,-343.999281],
+    [6324,12.128409,-100.807456],
+    [6212,11.597907,-94.884577],
+    [5924,9.299250,-89.284492]];
   for(const id of playable)for(const seed of [3,11,95]){
     const s=createSim(id,seed);
     while(!s.dead&&s.tick<40000)step(s,s.eta<.58?17:1);

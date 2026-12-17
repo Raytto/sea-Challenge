@@ -16,10 +16,11 @@ function run(s,steps,mask) {
 
 // Put the centre just short of an actual bent crest. Both the deck load and
 // standing/grip checks still run through the normal, unmodified fixed step.
-function crest(id,level,{ratio=1,angle=0,brace=false,giant=false,standing=false}={}) {
+function crest(id,level,{ratio=1,angle=0,brace=false,giant=false,standing=false,solo=false}={}) {
   const s=createSim(id,11,level);
   if(id==='surf'&&standing) s.stance=1;
   if(giant) syncSea(s,9000);
+  if(solo) {s.lostAt=100;s.balance=.78;}
   const k=giant?-3-(s._pattern&1):0;
   s.z=breakerAt(s,0,k).z+.08;
   syncSea(s,s.tick,true);
@@ -35,11 +36,13 @@ function crest(id,level,{ratio=1,angle=0,brace=false,giant=false,standing=false}
 
 test('boards / dimensions and one shared rider state per playable board',()=>{
   assert.deepEqual(boards.map(id=>[SHIPS[id].name,SHIPS[id].length,SHIPS[id].beam]),
-    [['泰坦尼克号门楣板',2.6,1.30],['冲浪板',2.45,.64]]);
+    [['ROSE 版',2.6,1.30],['冲浪板',2.45,.64]]);
   const reference=practice('kayak');
   for(const id of boards) {
     const s=practice(id);
-    assert.deepEqual(Object.keys(s).filter(k=>!(k in reference)).sort(),['balance','lean','stance']);
+    const state=id==='panel'?['balance','lean','lossSide','lostAt','stance']:['balance','lean','stance'];
+    assert.deepEqual(Object.keys(s).filter(k=>!(k in reference)).sort(),state);
+    if(id==='panel') assert.deepEqual([s.lostAt,s.lossSide],[-1,1]);
     assert.deepEqual([s.stance,s.balance,s.lean,s.stroke,s.strokeSide,s.paddleDir],[0,1,0,-1,-1,1]);
     const w=createWorld(23,true),own=spawn(w,1,id);
     stepWorld(w,[own]);
@@ -77,8 +80,11 @@ test('panel / facing the wave, holding on and releasing change grip independentl
   const aligned=crest('panel',8);
   const across=crest('panel',8,{angle:Math.PI/2});
   const gripping=crest('panel',8,{angle:Math.PI/2,brace:true});
-  assert.ok(aligned.balance>across.balance+.5);
+  assert.ok(aligned.balance>across.balance+.35);
   assert.ok(gripping.balance>across.balance+.5);
+  assert.equal(across.lostAt,across.tick);
+  assert.equal(gripping.lostAt,-1);
+  assert.ok(!across.dead);
   assert.equal(gripping.stance,0);
   const spent=run(practice('panel'),112,16);
   assert.equal(spent.energy,0);
@@ -153,9 +159,9 @@ test('surf / a sustained high-speed carve can throw a standing rider, crouching 
   assert.ok(!low.dead&&low.balance>.25);
 });
 
-test('boards / a giant can tear a grip or sweep off a standing rider and holding on can save either',()=>{
+test('boards / a giant can tear a solo grip or sweep off a standing rider and holding on can save either',()=>{
   for(const id of boards) {
-    const lost=crest(id,0,{giant:true,standing:true});
+    const lost=crest(id,0,{giant:true,standing:true,solo:id==='panel'});
     const saved=crest(id,0,{giant:true,standing:true,brace:true});
     assert.ok(lost.event.height>100&&lost.health>.8);
     assert.ok(lost.dead&&lost.balance===0);
@@ -165,6 +171,54 @@ test('boards / a giant can tear a grip or sweep off a standing rider and holding
     run(lost,20,1);
     assert.equal(lost.tick,tick);
   }
+});
+
+test('ROSE / a surge detaches the companion only once and the rider can keep moving alone',()=>{
+  const s=practice('panel',5);
+  assert.equal(s.lostAt,-1);
+  while(!s.dead&&s.lostAt<0&&s.tick<1200) step(s,1);
+  assert.equal(s.lostAt,s.tick);
+  assert.ok(s.tick>0&&s.tick<1200&&s.health>.65&&s.balance>0);
+  const lost=s.lostAt,side=s.lossSide;
+  assert.equal(Math.abs(side),1);
+  const replay=structuredClone(s);
+  run(s,900,1);
+  run(replay,900,1);
+  assert.deepEqual([s.lostAt,s.lossSide],[lost,side]);
+  assert.ok(!s.dead&&s.speed>.3&&s.balance<=.78);
+  assert.deepEqual(s,replay);
+  const solo=practice('panel'),both=practice('panel');
+  solo.lostAt=0;
+  run(solo,180,1);run(both,180,1);
+  assert.ok(solo.speed>0&&solo.speed<both.speed&&solo.optimal<both.optimal);
+});
+
+test('ROSE / a violent turn, heavy impact, or a sweep can each break the second grip',()=>{
+  const braking=run(practice('panel'),180,1);
+  assert.equal(braking.lostAt,-1);
+  const steady=structuredClone(braking);
+  run(braking,50,2);run(steady,50,18);
+  assert.ok(braking.lostAt>180&&!braking.dead);
+  assert.equal(steady.lostAt,-1);
+  const turn=practice('panel');
+  turn.speed=2.5;turn.yawRate=1.95;
+  step(turn,9);
+  assert.equal(turn.lostAt,1);
+  assert.ok(!turn.dead);
+  const w=createWorld(2,true),a=spawn(w,1,'speed'),b=spawn(w,2,'panel',[a]);
+  Object.assign(a,{x:-4.69,z:0,heading:Math.PI/2,speed:19});
+  Object.assign(b,{x:0,z:0});
+  syncSea(a,0,true);syncSea(b,0,true);
+  const events=stepWorld(w,[a,b]);
+  assert.equal(events[0].type,'CollisionResolved');
+  assert.equal(b.lostAt,w.tick);
+  assert.ok(!b.dead&&b.health>0&&b.balance>0);
+  const struck=practice('panel');
+  setMonsterLevel(struck,10);
+  run(struck,660,1);
+  assert.ok(struck.strikes.length>=2);
+  assert.equal(struck.lostAt,struck.strikes[0].tick);
+  assert.ok(!struck.dead);
 });
 
 test('boards / three minutes of calm practice and a checkpoint restore use the same trajectory',()=>{

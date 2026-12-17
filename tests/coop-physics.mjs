@@ -99,7 +99,8 @@ test('A06 · correcting and predicting a helm uses the same 60 Hz motion as the 
       if(i%120===0||i===1499) {
         const fields=['x','y','z','heading','speed','_side','yawRate','pitch','roll','flood',
           'health','energy','_next','eta','waveHeading','windHeading','tick',
-          'stance','balance','lean','stroke','strokeSide','paddleDir','_strokeTurn','_sweep'];
+          'stance','balance','lean','stroke','strokeSide','paddleDir','_strokeTurn','_sweep',
+          'lostAt','lossSide'];
         assert.deepEqual(fields.map(k=>local[k]),fields.map(k=>s[k]),id+' at '+i);
         assert.deepEqual(local.parts,s.parts);
         assert.equal(local.monsters.length,1);
@@ -329,7 +330,8 @@ test('A13 · five helm updates per second, no offline brace, pickup or mark, dir
       assert.equal(markSupply(w,s,1),null);
       assert.deepEqual(s.claims,[]);
     }
-    assert.equal(s.health,.8);
+    if(id==='swim') assert.ok(s.health<.8&&s.health>.79);
+    else assert.equal(s.health,.8);
     const restored=copy(s);
     predict(restored,16);
     stepWorld(w,[s],new Map([[1,16]]));
@@ -339,6 +341,7 @@ test('A13 · five helm updates per second, no offline brace, pickup or mark, dir
     assert.equal(s.x,restored.x);
     assert.equal(s.heading,restored.heading);
     assert.deepEqual(s.claims,[1]);
+    assert.ok(Math.abs(s.health-restored.health-.03)<.00001);
   }
 });
 

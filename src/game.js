@@ -1,5 +1,6 @@
+import {FrameBudget,renderFraction} from './frame-time.js';
 import {createCoop} from './coop.js';
-import {isBoard} from './catalog.js';
+import {isBoard,isRider} from './catalog.js';
 import {SHIPS,createSim,step,setMonsterLevel} from './sim.js';
 import {createRecorder} from './replay.js';
 import {incidentText,shipDebrief} from './instruments.js';
@@ -33,7 +34,7 @@ function enter(){
   gate=false;visible('gate',false);visible('modes');sound.unlock();refreshBoard();
 }
 function back(){
-  if(panel){if(panel==='manual'&&view==='play')pause();else closePanel()}
+  if(panel){if((panel==='manual'||panel==='look')&&view==='play')pause();else closePanel()}
   else if(crew?.back())return;
   else if(view==='play')free?switchShip():pause();
   else if(view==='pick'||view==='result')home(ship);
@@ -79,7 +80,7 @@ const controller=controls({
   }
 });
 const crew=__ONLINE__?createCoop({
-  dialog,close:closePanel,world:()=>world,sound,toast,clear:clearInput,enter,where,manual,
+  dialog,settings,close:closePanel,world:()=>world,sound,toast,clear:clearInput,enter,where,manual,
   home:()=>home(ship),pick,ship:()=>ship,show,panel:()=>panel,pad:()=>controller.pad,rain:rainView,
   mount(s,watch){
     state=s;run=null;free=false;
@@ -125,10 +126,12 @@ function shipCard(id){
   set('vesselName',h.name);set('vesselIndex','0'+(ships.indexOf(id)+1)+'  /  0'+ships.length);
   visible('featured',id==='galleon');visible('deckHelp',id==='galleon');
   controlHints();
-  el('attributes').innerHTML='<span>'+(isBoard(id)?'板长':'船身长度')+'<strong>'+h.length+' <em>米</em></strong></span><span>参考极速<strong>'+Math.round(h.maxSpeed*knots)+' <em>节</em></strong></span><span>灵活性<strong>'+turn+'</strong></span>';
-  if(!crew?.choosing)el('mission').innerHTML=icon('wave')+(id==='surf'?'迎浪起身，蹲稳后再微调方向。':id==='panel'?'两人共用一个席位，按住前进可划水。':'迎浪航行，浪到前最后一秒压舱。');
+  el('attributes').innerHTML='<span>'+(id==='swim'?'身高':isBoard(id)?'板长':'船身长度')+'<strong>'+h.length+' <em>米</em></strong></span><span>参考极速<strong>'+Math.round(h.maxSpeed*knots)+' <em>节</em></strong></span><span>灵活性<strong>'+turn+'</strong></span>';
+  if(!crew?.choosing)el('mission').innerHTML=icon('wave')+(id==='swim'?'迎浪前 0.3–0.8 秒短潜，过浪后松开换气。':id==='surf'?'迎浪起身，蹲稳后再微调方向。':id==='panel'?'两人共用一个席位，按住前进可划水。':'迎浪航行，浪到前最后一秒压舱。');
   set('strategy',desc);
-  preview=createSim(id,3018,2);world.mount(preview,true);world.frame(0);
+  preview=createSim(id,3018,2);
+  if(id==='swim'){preview.stroke=.16;preview.lean=.75}
+  world.mount(preview,true);world.frame(0);
   visible('launchError',false);
 }
 function pick(experience,together=false){
@@ -191,24 +194,55 @@ function pause(){
   if(crew?.live){crew.pause();return}
   const info=SHIPS[state.id].name+'　'+time(state.tick)+'　已过 '+run.waves+' 列浪';
   dialog('pause','航行暂停','<p class="stats">'+info+'</p>'+conditionReport(state)+button('continue','继续航行')+
-    button('how','驾驶指南','action secondary')+
+    '<div class="twins">'+button('how','驾驶指南','action secondary')+button('lookOptions','镜头设置','action secondary')+'</div>'+
     (free?button('refit','换船','action secondary'):'')+
     '<div class="twins">'+button('newLife',free?'重新出航':'重新挑战','flat')+button('returnHome','返回首页','flat')+'</div>');
-  el('continue').onclick=closePanel;el('how').onclick=manual;
+  el('continue').onclick=closePanel;el('how').onclick=manual;el('lookOptions').onclick=settings;
   if(free)el('refit').onclick=switchShip;
   el('newLife').onclick=()=>pick(free);
   el('returnHome').onclick=()=>home(ship);
+}
+// Pointer and controller axes are deliberately independent. The offline
+// build keeps the choice in memory and makes no storage calls.
+const axes={horizontal:true,vertical:false};
+const preferenceKey='sea.pointer.v1';
+if(__ONLINE__)try{
+  const saved=sessionStorage.getItem(preferenceKey);
+  if(/^[01]{2}$/.test(saved)){
+    axes.horizontal=saved[0]==='1';axes.vertical=saved[1]==='1';
+  }
+}catch{}
+function settings(){
+  const toggle=(id,label)=>'<button id="'+id+'" class="axisToggle" role="switch"><span>'+label+'</span><b></b></button>';
+  dialog('look','镜头设置','<p>鼠标或触屏拖动画面。越过水线，可从水下仰望浪峰。按 R 回正，滚轮调整距离。</p>'+
+    toggle('horizontal','左右反转')+toggle('vertical','上下反转')+
+    '<p class="axisNote">手柄右摇杆保持原方向。'+(crew?.live?'联机航程仍在继续。':'')+'</p>'+
+    '<div class="twins">'+button('defaultAxes','恢复默认','flat')+button('axesDone',view==='play'?'返回菜单':'完成','action primary')+'</div>');
+  const sync=()=>{
+    for(const id of Object.keys(axes)){
+      el(id).setAttribute('aria-checked',String(axes[id]));
+      el(id).querySelector('b').textContent=axes[id]?'开':'关';
+    }
+  };
+  const save=()=>{
+    sync();
+    if(__ONLINE__)try{sessionStorage.setItem(preferenceKey,String(+axes.horizontal)+Number(axes.vertical))}catch{}
+  };
+  for(const id of Object.keys(axes))el(id).onclick=()=>{axes[id]=!axes[id];save()};
+  el('defaultAxes').onclick=()=>{axes.horizontal=true;axes.vertical=false;save()};
+  el('axesDone').onclick=view==='play'?pause:closePanel;
+  sync();
 }
 function manual(){
   const touch=matchMedia('(pointer:coarse)').matches||innerWidth<=780;
   dialog('manual','驾驶指南','<p><strong>01　对准来浪</strong></p><p>把橙色三角移入上方蓝色区域。横着挨浪容易倾覆，船尾吃浪容易伤到动力。</p>'+
     '<p><strong>02　留出余速</strong></p><p>上方浪高变橙时，巨浪即将到来。提前收油或减帆，让航速落在右下角的橙色区间内。过浪后趁着间歇恢复航速。帆船避开正逆风，独木筏一次划一桨。</p>'+
     '<p><strong>03　最后一秒压舱</strong></p><p>倒数接近 1 秒时按住'+(controller.pad?'手柄 A':touch?'「压舱」':'空格')+'，过浪后松开恢复。压舱时航速和转向能力都会降低。熟悉后试试在浪到前约 0.2 秒压舱，同时对准来浪并保持建议航速，能进一步减伤。</p>'+
-    '<div class="hintbox">'+(touch?'左侧转向，右侧控制动力和压舱。拖动画面环顾，点相机切换近景和全景。':'W / S　加减速或划桨、控帆<br>A / D　转向　　空格　压舱<br>拖动环顾，滚轮缩放，C 切换视角，R 对准船首<br>Esc 选船或暂停　P 暂停　M 声音　K 克苏鲁')+'</div>'+
+    '<div class="hintbox">'+(touch?'左侧转向，右侧控制动力和压舱。拖动画面环顾，点相机切换近景和全景。':'W / S　加减速或划桨、控帆<br>A / D　转向　　空格　压舱<br>拖动环顾或潜入水下，滚轮缩放，C 切换视角，R 对准船首<br>Esc 选船或暂停　P 暂停　M 声音　K 克苏鲁')+'</div>'+
     '<div class="hintbox">三桅战船　1 / 2 / 3 开合前帆、主帆、后帆。三帆默认全开，W / S 统一调节展开度。帆下的风压条转橙时收帆。失去全部桅杆后，按住前进让剩余水手划行。<br><br>私人游艇　侧翻时按住压舱，向高舷打舵，趁船舱没有灌满水尽快回正。</div>'+
     '<p><strong>04　躲避触须</strong></p><p>挑战开始 90 秒后，远海的克苏鲁能用触须轻扫船身。继续靠近会招来重击，粗壮的腕身能抽碎船体。看见触须扬起就转向，临近落点再压舱。即使躲过直击，也要用船首迎向落水后的三道浪。</p>'+
     '<div class="hintbox">手柄　左摇杆转向，RT / LT 控制动力，A 压舱<br>十字键 ← ↑ → 分别开合前、主、后帆<br>右摇杆环顾，按下回正，Y 切换视角<br>Menu 暂停，体验中 LB 换船，X 调浪，RB 调克苏鲁</div>'+
-    '<div class="hintbox">门楣板　按住前进，两人划水蹬腿。让板头朝着浪尖，浪到前用空格或手柄 A 抓牢。<br><br>冲浪板　趴板划水迎浪，速度合适会自动起身。用小幅度转向稳住重心，按空格或手柄 A 蹲低。留意左下角的平衡条。</div>'+
+    '<div class="hintbox">ROSE 版　按住前进，两人划水蹬腿。迎浪时用空格或手柄 A 抓牢。急刹或浪击可能冲走同伴，落单后仍能继续划水。<br><br>冲浪板　趴板划水迎浪，速度合适会自动起身。用小幅度转向稳住重心，按空格或手柄 A 蹲低。留意左下角的平衡条。<br><br>自由泳　W 持续划水，A / D 转向，S 后退。迎浪前 0.3–0.8 秒按住空格或手柄 A 短潜，过浪松开换气。注意氧气和体力。</div>'+
     (__ONLINE__?'<p><strong>05　合作挑战</strong></p><p>试航时可以互撞，出航时全部修复。复制房间码即可邀请同伴。驶过浮木能自动修补，每人可领一次。靠近后按 F 或手柄 X 标记给同伴。菜单不会暂停联机航程。</p>':'')+
     button('lowFx',world.reduced?'闪电与震动已减弱':'减弱闪电与震动','secondary glass')+
     button('soundOn',sound.enabled?'关闭声音':'开启声音','action secondary')+button('gotIt','知道了'));
@@ -334,7 +368,7 @@ function wire(){
     const b=ev.target.closest('button');
     if(b&&!b.hasAttribute('data-key')&&b.id!=='volume'&&b.id!=='soundOn')sound.click();
   },true);
-  el('volume').onclick=switchSound;el('manual').onclick=manual;
+  el('volume').onclick=switchSound;el('manual').onclick=manual;el('settings').onclick=settings;
   el('enterSea').onclick=enter;
   el('home').onclick=e=>{if(gate&&!e.target.closest('button'))el('enterSea').click()};
   el('challenge').onclick=()=>pick(false);el('experience').onclick=()=>pick(true);
@@ -425,7 +459,7 @@ function wire(){
   };
   canvas.onpointermove=e=>{
     if(e.pointerId!==dragId)return;
-    world.drag(e.clientX-dx,e.clientY-dy);dx=e.clientX;dy=e.clientY;
+    world.drag((e.clientX-dx)*(axes.horizontal?-1:1),(e.clientY-dy)*(axes.vertical?-1:1));dx=e.clientX;dy=e.clientY;
   };
   canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
     if(dragId===e.pointerId)dragId=undefined;
@@ -436,7 +470,7 @@ function wire(){
   canvas.addEventListener('webglcontextrestored',()=>{world.resize();crew?.refresh();toast('画面已恢复')});
 }
 function readControls(){
-  let mask=tap|controller.mask(ship==='kayak'||isBoard(ship));tap=0;
+  let mask=tap|controller.mask(ship==='kayak'||isRider(ship));tap=0;
   for(const key of keys)mask|=codes[key];
   for(const v of points.values())mask|=v;
   return mask;
@@ -459,12 +493,10 @@ function advance(){
     wreck();
   }
 }
+const budget=new FrameBudget();
 function draw(t){
-  // Browser compositors may deliver 1 Hz frames to a visible, occluded window.
-  // Physics always advances at 60 steps per elapsed second. Limit the visual
-  // integration step separately; hidden tabs already go through pause().
   const elapsed=Math.max(0,(t-lastTime)/1000);lastTime=t;
-  const dt=Math.min(.12,elapsed);
+  const dt=budget.step(elapsed);
   if(document.hidden)return;
   const before=where();
   controller.poll(t,dt,before,!!state?.rig);
@@ -474,19 +506,20 @@ function draw(t){
   if(view==='pick'){
     const fx=world.frame(dt);sound.sync(preview,fx,false);
   }else if(view==='play'){
-    remainder+=Math.min(elapsed,1.75);
+    remainder+=dt;
     while(remainder>=1/60&&!state.dead){remainder-=1/60;advance()}
-    const fx=world.frame(dt,death);sound.sync(state,fx,true);rainView(t,fx,state);
+    const fx=renderFraction(state,remainder,()=>world.frame(dt,death));
+    sound.sync(state,fx,true);rainView(t,fx,state);
     if(view==='play')hud(state,world.project);
   }else if(view==='wreck'){
-    death+=Math.min(elapsed,1.75);
+    death+=dt;
     const fx=world.frame(dt,death);sound.sync(state,fx,true);rainView(t,fx,state);
     visible('skip',death>1.08);
     if(death>=5.55)end();
   }else if(view==='replay'){
     filmFrame(dt);
   }else if(view==='result'){
-    if(death<11){death+=Math.min(elapsed,1.75);world.frame(dt,death)}
+    if(death<11){death+=dt;world.frame(dt,death)}
   }
 }
 function loop(t){
@@ -549,7 +582,7 @@ if(__TEST_BUILD__)window.testSea={
   },
   frame:(ticks=1,mask=0)=>{for(let k=0;k<ticks&&view==='play';k++){tap=mask;advance();if(k%3===2||k===ticks-1)world.frame(1/60*(k%3+1),death)}if(view==='play')hud(state,world.project);return [state.tick,view]},
   film:()=>film&&[film.s.tick,film.dive,film.rate,film.paused],
-  info:()=>({view,panel,stage,ship,state:state&&{...state},free,death,run:run&&{waves:run.waves,ticks:run.state.tick,largest:run.largest,changes:run.inputs.length},render:world?.info()}),
+  info:()=>({view,panel,axes:{...axes},stage,ship,state:state&&{...state},free,death,run:run&&{waves:run.waves,ticks:run.state.tick,largest:run.largest,changes:run.inputs.length},render:world?.info()}),
   fastForward:(n,mask=0)=>{for(let i=0;i<n&&view==='play'&&!panel;i++){tap=mask;advance()}return state.tick},
   advancePicture:(seconds)=>{for(let i=0;i<seconds*10;i++)draw(lastTime+100)},
 };

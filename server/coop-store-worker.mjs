@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { playable } from '../src/catalog.js';
 import { CoopError, rankRows } from './coop-store.mjs';
 
-const { filename, classicFilename, rules } = workerData;
+const { filename, classicFilename, rules, started } = workerData;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const conflict = () => new CoopError('REQUEST_CONFLICT', 409, '同一请求或航次已有不同记录');
 const unavailable = () => new CoopError('BOARD_UNAVAILABLE', 503, '全服排名暂不可用，请稍后重试');
@@ -53,6 +53,11 @@ db.exec(`
     created INTEGER NOT NULL, data TEXT NOT NULL
   ) STRICT;
   CREATE INDEX IF NOT EXISTS review_age ON review_segments(created);
+  CREATE TABLE IF NOT EXISTS solo_permits (
+    match_id TEXT PRIMARY KEY REFERENCES matches, auth_hash TEXT NOT NULL,
+    expires INTEGER NOT NULL, submission TEXT
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS pending_solo ON solo_permits(expires) WHERE submission IS NULL;
 `);
 
 function write(fn) {
@@ -67,17 +72,36 @@ function write(fn) {
   }
 }
 
-// One owner process per store. A restart cannot recreate the entire ocean.
-// Seal only unfinished boats, preserving prior deaths and their receipts.
+// The seed and two capability hashes are enough to verify a detached
+// voyage after a restart, but only with precisely the same physics.
+const permits = db.prepare('SELECT count(*) n FROM solo_permits WHERE submission IS NULL');
+const expiredPermits = 'SELECT match_id FROM solo_permits WHERE expires<? AND submission IS NULL';
+function expireSolo(now) {
+  db.prepare(`UPDATE seats SET status='TIMEOUT',reason='本地航次核验已过期',end_tick=0
+    WHERE status='ALIVE' AND match_id IN (` + expiredPermits + ')').run(now);
+  db.prepare(`UPDATE matches SET phase='CLOSED',ended=? WHERE phase='RUNNING'
+    AND match_id IN (` + expiredPermits + ')').run(now, now);
+  db.prepare("UPDATE solo_permits SET submission='TIMEOUT' WHERE expires<? AND submission IS NULL").run(now);
+}
+
+// A shared ocean cannot be recovered by replaying one boat. Keep completed
+// seats and discard only the live, unverified ones on an interrupted match.
 write(() => {
+  expireSolo(started);
+  db.prepare(`UPDATE matches SET phase='ABORTED',ended=? WHERE phase='RUNNING'
+    AND (rules<>? OR match_id NOT IN (SELECT match_id FROM solo_permits WHERE submission IS NULL))`)
+    .run(started, rules);
   db.exec(`UPDATE seats SET status='ABORTED',reason='对局服务中断，本次未完成的航程不计成绩'
-    WHERE status='ALIVE' AND match_id IN (SELECT match_id FROM matches WHERE phase='RUNNING')`);
-  db.prepare("UPDATE matches SET phase='ABORTED',ended=? WHERE phase='RUNNING'").run(Date.now());
+    WHERE status='ALIVE' AND match_id IN (SELECT match_id FROM matches WHERE phase='ABORTED');
+    UPDATE solo_permits SET submission='ABORTED' WHERE submission IS NULL
+    AND match_id IN (SELECT match_id FROM matches WHERE phase='ABORTED')`);
 });
 
 const match = db.prepare('SELECT * FROM matches WHERE match_id=?');
-const owner = db.prepare(`SELECT s.*,m.rules,m.phase,m.tick,p.id,p.receipt,p.posted FROM seats s
+const owner = db.prepare(`SELECT s.*,m.rules,m.phase,m.tick,m.seed,m.started,p.id,p.receipt,p.posted,
+  v.auth_hash,v.expires,v.submission FROM seats s
   JOIN matches m USING(match_id) LEFT JOIN published p USING(match_id,seat_id)
+  LEFT JOIN solo_permits v USING(match_id)
   WHERE s.match_id=? AND s.token_hash=?`);
 const entries = db.prepare('SELECT * FROM seats WHERE match_id=? ORDER BY seat_id');
 const insertSeat = db.prepare(`INSERT INTO seats(match_id,seat_id,token_hash,ship,name,avatar,version)
@@ -85,8 +109,8 @@ const insertSeat = db.prepare(`INSERT INTO seats(match_id,seat_id,token_hash,shi
 const sealSeat = db.prepare(`UPDATE seats SET status=?,end_tick=?,reason=?,assisted=?,waves=?,largest=?,perfect=?
   WHERE match_id=? AND seat_id=? AND status='ALIVE'`);
 
-function begin({ matchId, roomId, seed, players }, now) {
-  const fingerprint = digest([roomId, seed, rules, players]);
+function begin({ matchId, roomId, seed, players, soloAuth }, now) {
+  const fingerprint = digest(soloAuth ? [roomId, seed, rules, players, soloAuth] : [roomId, seed, rules, players]);
   const old = match.get(matchId);
   if (old && old.fingerprint !== fingerprint) throw conflict();
   if (old) return { matchId, phase: old.phase };
@@ -96,6 +120,11 @@ function begin({ matchId, roomId, seed, players }, now) {
     const { seatId, tokenHash, ship, displayName, avatarId, avatarSetVersion } = player;
     check(playable.includes(ship) && [1, 2, 3].includes(avatarId) && avatarSetVersion === 1);
     insertSeat.run(matchId, seatId, tokenHash, ship, displayName, avatarId, avatarSetVersion);
+  }
+  if (soloAuth !== undefined) {
+    check(players.length === 1 && typeof soloAuth === 'string' && /^[0-9a-f]{64}$/.test(soloAuth));
+    db.prepare('INSERT INTO solo_permits(match_id,auth_hash,expires) VALUES(?,?,?)')
+      .run(matchId, soloAuth, now + 7200000);
   }
   return { matchId, phase: 'RUNNING' };
 }
@@ -146,7 +175,40 @@ function result(data) {
     ...standing(seat, tick), reason, waves, largest, perfect, wasAssisted: !!assisted,
     valid: status === 'SUNK', tick: seat.end_tick, matchId, saved: true
   };
-  return { matchId, phase, result: record, rows, published: !!receipt, receipt, tick };
+  return { matchId, phase, result: record, rows, published: !!receipt, receipt, tick,
+    ...(seat.auth_hash ? { localSolo: true, seatId: seat.seat_id } : {}) };
+}
+
+function soloPermit(data, now) {
+  const seat = own(data);
+  if (!seat.auth_hash || seat.auth_hash !== data.authHash) {
+    throw new CoopError('RESULT_NOT_FOUND', 404, '无法查到本人航次');
+  }
+  if (seat.status !== 'SUNK' && (seat.status !== 'ALIVE' || seat.rules !== rules || now > seat.expires)) {
+    throw new CoopError('SOLO_EXPIRED', 410, '本地航次已退出、过期或规则已更新');
+  }
+  return { ship: seat.ship, seed: seat.seed, seatId: seat.seat_id,
+    ageMs: now - seat.started, digest: seat.submission };
+}
+
+function sealSolo(data, now, leaving = false) {
+  const permit = soloPermit(data, now);
+  if (permit.digest) {
+    if (!leaving && data.digest !== permit.digest) throw conflict();
+    return result(data);
+  }
+  const { matchId } = data;
+  const final = leaving ? { reason: '主动退出', status: 'LEFT', survivalTicks: null }
+    : { ...data.result, status: 'SUNK' };
+  const tick = final.survivalTicks ?? 0;
+  if (!leaving) {
+    check(typeof data.digest === 'string' && /^[0-9a-f]{64}$/.test(data.digest));
+    check(tick > 0 && tick <= Math.floor(permit.ageMs * 60 / 1000) + 1);
+  }
+  seal({ matchId, tick, results: [{ ...final, seatId: permit.seatId }] }, now);
+  db.prepare('UPDATE solo_permits SET submission=? WHERE match_id=?')
+    .run(leaving ? 'LEFT' : data.digest, matchId);
+  return result(data);
 }
 
 // Take a fresh read-only snapshot per merged query. A missing, replaced or
@@ -239,13 +301,19 @@ function review({ matchId, tick, events }, now) {
 const handlers = {
   begin: (data, now) => write(() => begin(data, now)),
   seal: (data, now) => write(() => seal(data, now)),
+  soloPermit,
+  sealSolo: (data, now) => write(() => sealSolo(data, now)),
+  leaveSolo: (data, now) => write(() => sealSolo(data, now, true)),
+  expireSolo: (_, now) => write(() => expireSolo(now)),
   review, board, result, publish,
   health() { db.prepare('SELECT 1 FROM matches LIMIT 1').get(); return { ok: true }; },
   close() { db.close(); }
 };
 parentPort.on('message', ({ op, data, id, now }) => {
   try {
-    parentPort.postMessage({ id, value: handlers[op](data, now) });
+    const value = handlers[op](data, now);
+    const count = op === 'close' || op === 'review' ? undefined : permits.get().n;
+    parentPort.postMessage({ id, value, permits: count });
   } catch (error) {
     const safe = error instanceof CoopError ? error : op === 'board' ? unavailable()
       : new CoopError('STORE_UNAVAILABLE', 503, '合作成绩服务暂不可用，请稍后查询回执');

@@ -4,6 +4,7 @@ import {namePad} from './pad-menu.js';
 import {avatar,avatarLabel} from './coop-avatar.js';
 import {scorePanel,displayUser} from './coop-score.js';
 import {linkSea,remembered,coopRequest} from './coop-link.js';
+import {LocalPilot} from './coop-local.js';
 import {Pilot,Passage} from './coop-pilot.js';
 import {SHIPS} from './sim.js';
 
@@ -18,6 +19,7 @@ export function createCoop(ctx){
   let pick=false,activeSea=false,profile={avatarId:0,displayName:'',roomCode:''},connecting=false;
   let passage=new Passage(),pilot,status,roster=[],scene='',events=[],focus=0;
   let readyAt=0,alive=0,total=0,expected=0,phase='',restartAt=0,lastSupply,film,death=0,stored,room,err;
+  let delivery=null,checkpointAt=0;
   let tick0=0,result,settled=false,watching=false,flash=0;
   const wire=linkSea({baseline,batch,message,failed,link});
   const table=scorePanel({canWatch:()=>wire.ready&&!!pilot,canReview:()=>passage.ready,
@@ -26,7 +28,7 @@ export function createCoop(ctx){
     for(const id of ['voyageBar','deckWatch','signal','harbor','crewPlayback','lostSea'])visible(id,false);
   }
   function reset(){
-    wire.stop();hide();table.stop();world()?.coop(null);
+    delivery=null;wire.stop();hide();table.stop();world()?.coop(null);
     passage=new Passage();status=pilot=film=stored=result=null;room=phase=scene='';roster=[];events=[];
     settled=watching=connecting=activeSea=pick=false;tick0=focus=flash=death=restartAt=0;
     err=null;sound.silent();clear();close();
@@ -39,7 +41,7 @@ export function createCoop(ctx){
   function select(){
     pick=true;ctx.pick(false,true);
     set('chartOver','合作挑战　/　1–30 人');
-    set('mission','同海求生，个人计时。试航可以互撞，只有你也能出航。');
+    set('mission','单人本地航行，第二人加入后同海试航。出航时按人数开局。');
     el('launch').innerHTML='下一步 · 选择头像 '+icon('right');
   }
   function edit(){
@@ -113,6 +115,7 @@ export function createCoop(ctx){
     connecting=false;wire.stop();
   }
   function link(left){
+    if(status?.localSolo){visible('signal',false);return}
     if(left===null){visible('signal',false);if(!result)toast('重连成功，已同步船况');return}
     visible('signal');set('signal','连接中断，正在重连　·　保留 '+Math.ceil(left/1000)+' 秒');
   }
@@ -133,7 +136,7 @@ export function createCoop(ctx){
     ctx.show('lost');visible('lostSea');
     const timeout=['QUEUE_EXPIRED','RESUME_EXPIRED'].includes(e.code);
     set('lostTitle',timeout?'重连失败':e.code==='STALE_CONNECTION'?'已在其他页面接管':'航程中断');
-    set('lostReason',e.message);
+    set('lostReason',e.message);set('lostAgain','重新开始');
     el('lostAgain').onclick=()=>{if(e.code==='RULES_MISMATCH')location.reload();else exit(true)};
     el('lostHome').onclick=()=>exit(false);
   }
@@ -146,7 +149,7 @@ export function createCoop(ctx){
   function setRoster(list){
     const prior=roster;
     roster=list||[];
-    for(const row of roster)if(prior.some(a=>a.seatId===row.seatId&&a.lifeId!==row.lifeId))pilot?.tracks.delete(row.seatId);
+    for(const row of roster)if(prior.some(a=>a.seatId===row.seatId&&a.lifeId!==row.lifeId))pilot?.forget?.(row.seatId);
     if(phase==='WAITING'||phase==='QUEUED')total=roster.length;
     if(!roster.some(s=>s.seatId===focus&&active(s)))focus=0;
     const living=roster.filter(active);
@@ -174,13 +177,25 @@ export function createCoop(ctx){
     el('overhead').onclick=()=>follow(0);
   }
   function baseline(m,recovered){
-    const oldPhase=phase,oldRoom=room;
+    const oldPhase=phase,oldRoom=room,oldStatus=status;
+    const previous=pilot;
     updateStatus(m.status);
     activeSea=true;connecting=pick=false;room=m.roomId;
-    events=[];focus=0;death=restartAt=0;
     const isQueue=phase==='QUEUED',playing=phase==='RUNNING',finished=phase==='FINISHED';
     const transitioning=oldRoom!==room||oldPhase!==phase;
-    pilot=new Pilot(m,clock());
+    const local=!!(m.self&&(status.localTrial||status.localSolo));
+    // Refresh and short reconnects must not recreate rigs, reset a camera
+    // angle or throw away the wave phase in the same life.
+    const sameLife=!transitioning&&previous&&oldStatus.lifeId===status.lifeId&&
+      oldStatus.phaseEpoch===status.phaseEpoch&&previous.id===(m.self?.seatId||0)&&
+      !finished&&!restartAt&&m.type!=='Respawn'&&scene===(isQueue?'watch':'sea');
+    if(sameLife&&local&&previous.local){setRoster(m.roster);return}
+    if(sameLife&&!previous.local&&!local){
+      previous.rebase(m,clock());setRoster(m.roster);return;
+    }
+    events=[];focus=0;death=restartAt=0;
+    pilot=local?new LocalPilot(m,clock()):new Pilot(m,clock());
+    if(status.localSolo)checkpointAt=clock()+12000;
     setRoster(m.roster);
     if(!finished)passage=new Passage();
     if(finished&&!watching){
@@ -197,7 +212,8 @@ export function createCoop(ctx){
     visible('sandbox',false);visible('challengeId');visible('voyageBar');
     visible('trialClock',!playing);visible('crewCode',!playing);
     visible('helmGuide',playing);visible('journey',playing);
-    set('modeName',playing?'合作':'试航');
+    set('modeName',playing?(status.localSolo?'单人':'合作'):'试航');
+    el('trialClock').querySelector('small').textContent=local?'本地试航，队友加入后同步':'试航可互撞，出航时全船修复';
     set('crewCode','房间码　'+status.roomCode+'　复制');
     el('crewCode').onclick=async()=>{
       try{await navigator.clipboard.writeText(status.roomCode);toast('已复制房间码')}
@@ -205,13 +221,15 @@ export function createCoop(ctx){
     };
     if(playing&&transitioning&&!recovered){
       flash=world().reduced?0:.4;
-      toast(total>1?'全船修复　·　'+total+' 艘出航':'全船修复　·　单人出航');
+      toast(total>1?'全船修复　·　'+total+' 人出航':'单人出航　·　本地计时，结束后核验');
     }else if(oldPhase==='QUEUED')toast('已入场，现在可以驾驶');
     else if(m.type==='Respawn')toast('试航船已修复');
+    else if(oldPhase==='WAITING'&&phase==='WAITING'&&oldStatus.localTrial!==status.localTrial)
+      toast(local?'队友离开，回到本地试航':'队友加入，试航船重新编队');
     else if(!recovered)toast('已进入试航，出航后开始计时');
   }
   function batch(b,rtt){
-    if(!pilot)return;
+    if(!pilot||pilot.local)return;
     if(phase==='RUNNING'||result)alive=b.alive;
     pilot.batch(b,clock(),rtt);
   }
@@ -220,7 +238,8 @@ export function createCoop(ctx){
     if(e.type==='RosterBaseline'){setRoster(e.entries);return}
     if(e.type==='Error'){toast(e.message);return}
     if(!pilot)return;
-    pilot.event(e);
+    if(!pilot.local)pilot.event(e);
+    if(e.type==='SoloLimit'){toast('航程已超出成绩核验上限，仍可继续驾驶');return}
     if(e.type==='World'||e.type==='Motion')return;
     if(e.type==='Refit'){
       if(e.lifeId===status.lifeId){
@@ -243,13 +262,13 @@ export function createCoop(ctx){
     }
     if(e.type==='RepairApplied'&&e.seatId===pilot.id){
       const s=pilot.s;
-      if(!s.claims.includes(e.id))s.claims.push(e.id);
-      if(e.part){
+      if(!pilot.local&&!s.claims.includes(e.id))s.claims.push(e.id);
+      if(!pilot.local&&e.part){
         s.parts[e.part]=e.partAfter;
         if(e.patchedUntil)s.patches[e.part]=e.patchedUntil;
       }
-      s.health=e.hp;
-      toast(e.patchedUntil?'已用浮木暂时堵住破口':'拾获浮木，已修补'+(label(s.id,e.part)||'破损处'));
+      if(!pilot.local)s.health=e.hp;
+      toast(s.id==='swim'?'拾获浮木，恢复体力':e.patchedUntil?'已用浮木暂时堵住破口':'拾获浮木，已修补'+(label(s.id,e.part)||'破损处'));
     }
     if(e.type==='SupplyMarked'&&e.seatId!==pilot.id)toast('同伴标出了浮木');
     if(e.type==='CollisionResolved'){
@@ -259,7 +278,7 @@ export function createCoop(ctx){
         if(hit.loss>.002||hit.hp<pilot.s.health-.003){
           sound.collision?.(hit.loss||.04);
           ctx.rumble(.32);
-          toast((label(pilot.s.id,hit.part)||'船体')+'相撞受损');
+          toast(pilot.s.id==='swim'?'相撞，消耗体力':(label(pilot.s.id,hit.part)||'船体')+'相撞受损');
         }
       }
     }
@@ -286,7 +305,10 @@ export function createCoop(ctx){
     }else showResult();
   }
   function showResult(){
-    if(!result)return;
+    if(!result){
+      if(delivery){visible('signal');set('signal','正在核验本地航程…');visible('skip',false)}
+      return;
+    }
     // The water stays frozen behind the table, but the spectator layer
     // must release nameplates, repair markers and clickable follow targets.
     hide();clear();world()?.coop(null);watching=false;film=null;
@@ -319,19 +341,20 @@ export function createCoop(ctx){
   function pause(){
     if(scene!=='sea')return;
     wire.steer(0,pilot.s.tick);
-    dialog('sailing','联机航行中','<p class="warn">菜单打开时海面仍在变化，船只继续航行。</p>'+
-      conditionReport(pilot.s)+action('continue','继续驾驶')+action('how','驾驶指南','action secondary')+
+    dialog('sailing',status.localSolo?'单人航行暂停':'联机航行中',
+      (status.localSolo?'<p>本局在本机运行。返回后继续计时，结束时再联网核验。</p>':'<p class="warn">菜单打开时海面仍在变化，船只继续航行。</p>')+
+      conditionReport(pilot.s)+action('continue','继续驾驶')+'<div class="twins">'+action('how','驾驶指南','action secondary')+action('lookOptions','镜头设置','action secondary')+'</div>'+
       action('lowFx',world().reduced?'闪电与震动已减弱':'减弱闪电与震动','action secondary')+
       action('abandon','退出本局','flat action'));
     el('lowFx').onclick=()=>set('lowFx',world().calm()?'闪电与震动已减弱':'减弱闪电与震动');
-    el('continue').onclick=close;el('how').onclick=ctx.manual;
+    el('continue').onclick=close;el('how').onclick=ctx.manual;el('lookOptions').onclick=ctx.settings;
     el('abandon').onclick=()=>{
       dialog('leave','退出合作挑战','<p>退出后不能继续本局，也不会记录本次生存时间。</p>'+
         action('stay','返回驾驶')+action('leaveNow','确认退出','flat action'));
       el('stay').onclick=close;el('leaveNow').onclick=cancel;
     };
   }
-  function mark(){if(lastSupply)wire.mark(lastSupply.id)}
+  function mark(){if(lastSupply&&!pilot?.local)wire.mark(lastSupply.id)}
   function deck(d,s,t){
     const trial=phase==='WAITING';
     visible('crewCount',trial||total>1);
@@ -348,9 +371,9 @@ export function createCoop(ctx){
     if(lastSupply){
       const p=lastSupply,a=Math.atan2(p.x-s.x,s.z-p.z)-s.heading;
       const dir=['↑','↗','→','↘','↓','↙','←','↖'][(Math.round(a*4/Math.PI)%8+8)%8];
-      const label=p.claimed?'已修补':p.marked?'队友标记':'浮木';
-      const hint=p.marked?' · '+Math.ceil((p.markedUntil-s.tick)/60)+' 秒':' · '+(ctx.pad()?'X':'F')+' 标记';
-      set('timber',dir+' '+label+' '+Math.round(dist(p))+' m'+hint);el('timber').disabled=p.marked;
+      const label=p.claimed?(s.id==='swim'?'已恢复':'已修补'):p.marked?'队友标记':'浮木';
+      const hint=pilot.local?'':p.marked?' · '+Math.ceil((p.markedUntil-s.tick)/60)+' 秒':' · '+(ctx.pad()?'X':'F')+' 标记';
+      set('timber',dir+' '+label+' '+Math.round(dist(p))+' m'+hint);el('timber').disabled=pilot.local||p.marked;
     }
     if(flash>0)el('hit').style.opacity=Math.max(Number(el('hit').style.opacity)||0,flash);
   }
@@ -372,8 +395,23 @@ export function createCoop(ctx){
       return;
     }
     const s=pilot.s;
-    if(!pilot.watch&&!restartAt)pilot.control(mask,wire.steer(mask,s.tick));
-    pilot.update(t,dt);
+    if(pilot.local){
+      if(status.localSolo&&ctx.panel()){pilot.update(t,0);return}
+      if(!restartAt)pilot.control(mask);
+      pilot.update(t,dt);
+      for(const e of pilot.drain())message(e);
+      if(s.dead){
+        if(!pilot.trial){settleLocal();return}
+        if(!restartAt){restartAt=t+2000;clear();toast('试航结束　·　2 秒后重新入水')}
+        if(t>=restartAt){
+          const fresh=pilot.respawn(t);
+          restartAt=death=0;sound.reset();ctx.mount(fresh,false);configureHud(fresh);return;
+        }
+      }else if(status.localSolo&&t>=checkpointAt)checkpoint();
+    }else{
+      if(!pilot.watch&&!restartAt)pilot.control(mask,wire.steer(mask,s.tick));
+      pilot.update(t,dt);
+    }
     if(restartAt){s.dead=true;death=Math.min(1.85,death+dt)}
     const data=view(t);
     if(scene==='watch'){
@@ -384,7 +422,7 @@ export function createCoop(ctx){
       }else{
         set('watchTime',alive+' / '+total+'　在航');set('watchNote','跟随同伴继续航行');
       }
-    }else if(!data.waiting&&s.tick>0&&wire.ready)passage.take(s,data);
+    }else if(!data.waiting&&s.tick>0&&(pilot.local||wire.ready))passage.take(s,data);
     const fx=pilot.render(()=>{
       world().coop(data);
       return world().frame(dt,death);
@@ -394,13 +432,83 @@ export function createCoop(ctx){
     if(!pilot.watch){
       hud(s,world().project);deck(data,s,t);flash=Math.max(0,flash-dt*1.7);
     }
-    if(wire.ready&&clock()-wire.lastHeard>2100){visible('signal');set('signal','连接不稳，等待海况更新…')}
+    if(status.localSolo)visible('signal',false);
+    else if(wire.ready&&clock()-wire.lastHeard>2100){visible('signal');set('signal','连接不稳，等待海况更新…')}
     else if(wire.ready)visible('signal',false);
+  }
+  function checkpoint(){
+    if(scene!=='sea'||!status?.localSolo||!pilot?.local||pilot.limit||pilot.s.dead)return;
+    checkpointAt=clock()+12000;
+    wire.suspendSolo({ticks:pilot.tick,inputs:pilot.changes});
+  }
+  function settleLocal(){
+    const proof=pilot.proof();
+    if(!proof){failed({code:'LOCAL_LIMIT',message:'本地航程超出核验上限，无法提交本局成绩'});return}
+    wire.finishSolo(proof);
+    stored=wire.session;clear();close();hide();
+    passage.take(pilot.s,view(clock()));
+    ctx.show('wreck');scene='sinking';death=.001;
+    set('loss',pilot.s.reason);visible('skip');ctx.rumble(.88);
+    deliver(stored,false);
+  }
+  async function deliver(record,checkFirst){
+    const token=delivery={},path='matches/'+encodeURIComponent(record.matchId);
+    try{
+      // Never repeat a write on an unknown outcome without reading the receipt.
+      let q=checkFirst?await coopRequest(path+'/result',null,record):null;
+      if(delivery!==token)return;
+      if(q?.pending)throw Object.assign(Error('服务端正在核验，稍后可查回成绩'),{code:'BUSY'});
+      if(!q?.result&&record.proof)q=await coopRequest(path+'/finish',record.proof,record,24000);
+      if(delivery!==token)return;
+      if(!q?.result?.valid)throw Object.assign(Error('无法核实本次航程'),{code:'INVALID_RESULT'});
+      wire.sealed();stored=record;delivery=null;
+      settled=false;result={...q.result,saved:true,rows:q.rows};phase='FINISHED';
+      if(scene!=='sinking'||death>=3.7)showResult();
+    }catch(e){
+      if(delivery!==token)return;
+      if(!checkFirst&&['NETWORK','STORE_UNAVAILABLE'].includes(e.code)){
+        try{
+          const q=await coopRequest(path+'/result',null,record);
+          if(delivery!==token)return;
+          if(q?.result?.valid){
+            wire.sealed();delivery=null;stored=record;complete(q,true);return;
+          }
+        }catch{}
+      }
+      if(delivery!==token)return;
+      delivery=null;
+      await failed(e);
+      if(['NETWORK','BUSY','SOLO_TOO_EARLY','STORE_UNAVAILABLE','TOO_FAST','SOLO_UNAVAILABLE','UNAVAILABLE'].includes(e.code)){
+        set('lostTitle','本地航程已保留');set('lostAgain','重新核验');
+        set('lostReason',e.message+'。重新核验会先查询本局回执，返回首页将放弃这次结算。');
+        el('lostAgain').onclick=()=>{
+          if(delivery)return;
+          set('lostAgain','正在核验…');deliver(record,true);
+        };
+      }
+    }
+  }
+  async function restoreLocal(last){
+    await wire.restoreSolo(last);
+    if(last.proof||last.finished){scene='restoring';return deliver(last,true)}
+    const m=last.handoff,progress=last.progress;
+    if(!progress?.ticks){baseline(m,true);return}
+    const saved=new LocalPilot(m,clock());
+    await saved.restore(progress,()=>new Promise(requestAnimationFrame));
+    saved.at=clock();
+    baseline(m,true);
+    pilot=saved;
+    ctx.mount(pilot.s,false);configureHud(pilot.s);toast('已恢复单人航程');
   }
   async function restore(){
     const last=remembered();
     if(!last)return;
     activeSea=connecting=true;stored=last;
+    if(last.handoff){
+      try{await restoreLocal(last)}
+      catch(e){failed(e)}
+      return;
+    }
     if(last.matchId&&last.finished&&last.receipt){
       try{
         const q=await coopRequest('matches/'+encodeURIComponent(last.matchId)+'/result',null,last);
@@ -425,6 +533,8 @@ export function createCoop(ctx){
     return true;
   }
   function boot(){
+    addEventListener('pagehide',checkpoint);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint()});
     el('crewGate').onclick=select;el('timber').onclick=mark;
     const restoreRecord=remembered();
     if(restoreRecord){ctx.enter();restore()}
@@ -435,6 +545,7 @@ export function createCoop(ctx){
     refresh(){if(scene==='result')table.refresh();else if(scene==='sea'||scene==='watch')wire.baseline()},
     get live(){return activeSea},get choosing(){return pick},get scene(){return scene},
     info:()=>({scene,phase,seat:pilot?.id,total,alive,watching,room,
-      forecast:pilot?.s?.waveHeight,tick:pilot?.s?.tick,st:wire.serverTick,status:status?.state,
+      seaFrame:pilot?.sea?.frame,forecast:pilot?.s?.waveHeight,tick:pilot?.s?.tick,st:wire.serverTick,status:status?.state,
+      local:!!pilot?.local,trial:!!pilot?.trial,ready:wire.ready,phaseEpoch:status?.phaseEpoch,changes:pilot?.changes?.length,
       count:roster.length,focus,records:passage.frames.length,correction:pilot?.maxCorrection,rtt:wire.rtt})};
 }

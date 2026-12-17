@@ -1,42 +1,60 @@
 import * as T from 'three';
 import {SHIPS,createSim,water,advanceWaves} from './sim.js';
 import {createFleet} from './fleet.js';
-import {createOcean} from './ocean.js';
+import {createOcean,lensWater} from './ocean.js';
 import {createWeather} from './weather.js';
 import {createCoopFleet} from './coop-fleet.js';
-import {isBoard} from './catalog.js';
+import {isRider} from './catalog.js';
 const {sin,cos,max,min}=Math;
 const clamp=(v,lo,hi)=>max(lo,min(hi,v));
 const lerp=(a,b,t)=>a+(b-a)*t;
 const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+const lowest=-75*Math.PI/180,highest=81*Math.PI/180;
+
+// Keep the original unrotated framing exactly. A vertical drag then follows
+// an arc at that distance, with no singularity or vertical clamp at sea level.
+export function orbitLens(away,rise,elev,out={}){
+  const base=Math.atan2(rise,away);
+  const pitch=clamp(base+elev,lowest,highest);
+  const d=Math.hypot(away,rise);
+  out.base=base;out.pitch=pitch;
+  out.away=elev?d*cos(pitch):away;
+  out.rise=elev?d*sin(pitch):rise;
+  return out;
+}
 function boardBearing(id,preview,aspect){
+  if(id==='swim')return preview?-1.17:-.26-.36*smooth(.82,1.77,aspect);
   if(preview)return id==='surf'?-2.21:-1.035;
   const wide=smooth(.97,1.78,aspect);
   if(id==='panel')return -.21-.34*wide;
   return aspect<1.2?-.19:.215+.20*wide;
 }
-const initialBearing=(s,preview,aspect)=>isBoard(s.id)?
+const initialBearing=(s,preview,aspect)=>isRider(s.id)?
   (preview?0:s.heading)+boardBearing(s.id,preview,aspect):preview?1.03:s.heading;
 
 // The board and both heads need to fit even at the crest of a wave. Frame
 // the tallest pose once, never change zoom, pitch or heading during a stroke.
 export function boardLens(id,length,aspect,preview,high,film,slotWidth=1,slotHeight=1){
-  if(!isBoard(id))return null;
-  const panel=id==='panel',wide=high&&!preview&&!film;
+  if(!isRider(id))return null;
+  const panel=id==='panel',swim=id==='swim',wide=high&&!preview&&!film;
   const fov=preview?39:72+10*(1-smooth(.5,1.55,aspect));
   const span=2*Math.tan(fov*Math.PI/360);
   // The horizon sits at 39.8% in the default level-water shot. A modest
   // asymmetric frustum leaves room for the distant creature and oncoming sea.
-  const pitch=preview?(panel?.42:.34):Math.atan(.102*span)+(wide?.29:0);
-  const shift=preview||film?0:panel?.055:aspect>=1.2?-.095:0;
-  const d=preview?length*max(1.51,(panel?1.51:1.27)/(span*slotWidth*aspect),(panel?.86:1.12)/(span*slotHeight)):
-    length*max(panel?.985:1.025,(panel?.87:.735)/(span*aspect*.54))*(wide?1.52:film?1.08:1);
-  const aim=preview?(panel?.314:.716):(panel?.49:.62)+max(0,d-length)*.115;
+  const pitch=preview?(swim?.5:panel?.42:.34):Math.atan(.102*span)+(wide?.29:0);
+  const shift=preview||film?0:panel?.055:swim?.04:aspect>=1.2?-.095:0;
+  const d=preview?length*max(1.51,(panel||swim?1.51:1.27)/(span*slotWidth*aspect),(panel?.86:1.12)/(span*slotHeight)):
+    length*max(swim?1.17:panel?.985:1.025,(swim?.98:panel?.87:.735)/(span*aspect*.54))*(wide?1.52:film?1.08:1);
+  const aim=preview?(swim?.104:panel?.314:.716):(swim?.338:panel?.49:.62)+max(0,d-length)*.115;
   return {fov,aim,away:d*cos(pitch),lift:aim+d*sin(pitch),bearing:boardBearing(id,preview,aspect),shift};
 }
 function exhibit(s,t,quiet){
   // Dock-only motion. Sailing and replay use the measured stroke and stance.
   const beat=t*1.06;
+  if(s.id==='swim'){
+    const stroke=quiet?.19:t*.68%1;
+    return {...s,t,stroke,lean:cos(stroke*Math.PI*2-1.11)};
+  }
   return s.id==='surf'?{...s,t,stance:1,stroke:-1,lean:quiet?0:.31*sin(t*1.82)}:
     {...s,t,stroke:quiet?-1:beat%1,strokeSide:Math.floor(beat)%2?1:-1};
 }
@@ -50,7 +68,7 @@ export async function createWorld(canvas,cloudSource,onProgress){
     throw Error('海面着色器编译失败 '+error);
   };
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(59,innerWidth/innerHeight,.065,9500);
-  const home=new T.Vector3(),dim=new T.Vector2();
+  const home=new T.Vector3(),dim=new T.Vector2(),arc={},waterView={};
   const key=new T.DirectionalLight(0xc7ddff,2.04),rim=new T.DirectionalLight(0xffe1c4,1.0);
   const sky=new T.HemisphereLight(0xc9e4ff,0x436988,1.36);
   scene.fog=new T.FogExp2(0x536676,.003);
@@ -81,7 +99,7 @@ export async function createWorld(canvas,cloudSource,onProgress){
     cameraState=asPreview?'dock':replaying?'film':'play';
     camera.clearViewOffset();
     orbit=elev=0;zoom=1;
-    helm=isBoard(s.id)&&!replaying?initialBearing(s,asPreview,camera.aspect):asPreview?1.03:s.heading-(replaying?0:s.rig?.38:.23);dive=0;
+    helm=isRider(s.id)&&!replaying?initialBearing(s,asPreview,camera.aspect):asPreview?1.03:s.heading-(replaying?0:s.rig?.38:.23);dive=0;
     shotSide=s.id==='surf'?-1:(s.cabin?.glassSide||s.rig?.events.at(-1)?.side||1);
     showTime=0;
     weather.reset();
@@ -116,16 +134,13 @@ export async function createWorld(canvas,cloudSource,onProgress){
       : (tiny?l*1.26:ancient?l*1.048:(l*.925+.91))*(film?.84:(high?1.56:1))*(portrait?1.21:1);
     const sink=smooth(1.45,4.35,death);
     const away=wanted*zoom*(1+.18*smooth(0,1.4,death)-.5*sink);
-    const cx=s.x-sin(yaw)*away,cz=s.z+cos(yaw)*away;
     const aim=lens?lens.aim:preview?(ancient?.29:tiny?.095:.115)*l:(ancient?.207:tiny?.18:s.cabin?.166:.17)*l+.14;
     const lift=lens?lens.lift:preview?(ancient?.46:.35)*l:.83+l*(ancient?.283:s.cabin?.22:.155)+(high&&!film?l*.44:0);
-    const cy=s.y+max(.82,aim+(lift-aim)*zoom+elev*away);
-    const local=death>0?water(s,cx,cz):0;
-    // A broadside can put the natural wave surface tens of metres above
-    // the lens. Keep the broken hull in focus while penetrating the foam.
+    const above=max(s.id==='swim'?.22:.82,aim+(lift-aim)*zoom);
+    orbitLens(away,above-aim,elev,arc);
+    const cx=s.x-sin(yaw)*arc.away,cz=s.z+cos(yaw)*arc.away;
+    const cy=s.y+aim+arc.rise;
     const height=lerp(cy,s.y-4.-6.*sink-max(0,death-4.)*1.36,sink);
-    const beneath=smooth(1.97,3.50,death);
-    dive=death<2?0:.035+(4.6+.15*clamp(local-height,0,12))*beneath+max(0,death-4.)*1.05;
     camera.position.set(cx,height,cz);
     home.set(s.x,lerp(s.y+aim,s.y-2.-1.18*death,sink*.73),s.z);
     if(preview)camera.setViewOffset(innerWidth,innerHeight,(innerWidth-spaceX)/2,(innerHeight-spaceY)/2,innerWidth,innerHeight);
@@ -139,7 +154,7 @@ export async function createWorld(canvas,cloudSource,onProgress){
     const v=projected.set(x,y,z).applyMatrix4(ship.matrixWorld).project(camera);
     return [clamp(50+50*v.x,13,87),clamp(50-50*v.y,24,71)];
   }
-  const regular=new T.Color(0x546c7e),drowned=new T.Color(0x082337);
+  const regular=new T.Color(0x223744),drowned=new T.Color(0x082337);
   const daylight=new T.Color(0xc9e4ff),blue=new T.Color(0x2b91ad);
   function frame(dt,death=0){
     phase+=dt;
@@ -149,21 +164,28 @@ export async function createWorld(canvas,cloudSource,onProgress){
     if(watch)dive=death=0;
     else place(dt,death);
     const view=active?team.prepare(s,dt,phase,quiet,{orbit,elev,zoom}):s;
+    const tracked=watch?team.tracked:undefined;
+    lensWater(view,camera.position,tracked,death,waterView);
+    dive=waterView.dive;
+    if(death>0){
+      const beneath=smooth(1.97,3.50,death);
+      dive=lerp(dive,4.6+.15*min(12,dive)+max(0,death-4.)*1.05,beneath);
+    }
     const night=active?team.night:0;
     const l=weather.tick(view,hull,camera,dt,phase,dive,death,dim.y,quiet,cameraState==='dock');
     const dark=min(1,dive*.52),flash=l.flash;
-    sky.color.lerpColors(daylight,blue,dark);sky.intensity=1.39+flash*2.7+dark*.52;
-    key.position.set(.32,.87,-.65);key.intensity=(2.04+flash*5.7)*(1.-dark*.78);
-    rim.position.set(-.66,.48,.79);rim.intensity=(1.07+.67*flash)*(1.-dark*.22);
+    sky.color.lerpColors(daylight,blue,dark);sky.intensity=1.02+flash*2.68+dark*.89;
+    key.position.set(.32,.87,-.65);key.intensity=(1.43+flash*5.7)*(1.-dark*.69);
+    rim.position.set(-.66,.48,.79);rim.intensity=(.98+.89*flash)*(1.-dark*.22);
     scene.fog.color.lerpColors(regular,drowned,dark);
     // The virtual lookout can sit hundreds of metres above a narrow screen.
     // Keep the deck colours legible at that extra viewing distance.
-    scene.fog.density=watch?.00084:.003+dark*.053;
+    scene.fog.density=(watch?.00091:.00482)*(1.-.55*min(1,flash))+dark*min(.053,.76/max(1,camera.position.distanceTo(home)));
     if(night){
       sky.intensity*=1-night*.22;key.intensity*=1-night*.19;rim.intensity*=1+night*.18;
     }
-    ocean(view,hull,camera,phase,flash,l.dir,dive,death,night,watch);
-    if(!watch)fleet.update(cameraState==='dock'&&isBoard(s.id)?exhibit(s,showTime,quiet):s,dt,(x,z)=>water(s,x,z));
+    ocean(view,tracked?SHIPS[tracked.ship]:hull,camera,phase,flash,l.dir,dive,death,night,watch,waterView);
+    if(!watch)fleet.update(cameraState==='dock'&&isRider(s.id)?exhibit(s,showTime,quiet):s,dt,(x,z)=>water(s,x,z));
     if(active)team.paint(view,dt,quiet,dive);
     weather.paint(render,camera,dim);
     render.render(scene,camera);
@@ -179,16 +201,32 @@ export async function createWorld(canvas,cloudSource,onProgress){
     }
     return {...l,dive};
   }
-  mount(s,true);onProgress(79,'点亮航灯');
-  frame(0);
+  // Warm the sea, lightning, monster layer and shader variants behind the
+  // opaque loading screen. The first storm should not pay that setup cost.
+  onProgress(76,'点亮航灯');mount(s);weather.prime();
+  await render.compileAsync?.(scene,camera);
+  frame(.001);
+  mount(s,true);onProgress(86,'调整镜头');frame(0);
   return {mount,frame,resize,project,...(__ONLINE__?{coop}:{}),
-    drag(dx,dy){orbit-=dx*.006;elev=clamp(elev+dy*.0035,-.25,.9)},
+    drag(dx,dy){
+      const watch=__ONLINE__&&team?.watch;
+      const base=watch?team.basePitch:arc.base;
+      const bottom=watch&&!team.focused?.29:lowest;
+      orbit-=dx*.006;
+      elev=clamp(elev+dy*.0035,bottom-base,highest-base);
+    },
     scale(scroll){zoom=clamp(zoom*Math.exp(.001*scroll),__ONLINE__&&team?.watch&&!team.focused?.18:.68,2.35)},
     center(){zoom=1;orbit=elev=0;helm=initialBearing(s,cameraState==='dock',camera.aspect)},
     wide(){high=!high;zoom=1;elev=0;return high},
     calm(){quiet=!quiet;return quiet},get reduced(){return quiet},
-    info:()=>({triangles:render.info.render.triangles,calls:render.info.render.calls,dive,width:dim.x,height:dim.y,
+    info(){
+      const dx=home.x-camera.position.x,dz=camera.position.z-home.z;
+      const yaw=Math.atan2(dx,dz),elevation=Math.atan2(camera.position.y-home.y,Math.hypot(dx,dz));
+      return {triangles:render.info.render.triangles,calls:render.info.render.calls,dive,width:dim.x,height:dim.y,
+      eyeWaterDiff:waterView.eyeWaterDiff,waterY:waterView.waterY,rawWaterY:waterView.rawWaterY,
+      yaw,elevation,yawDeg:yaw*180/Math.PI,elevationDeg:elevation*180/Math.PI,
       ...(__ONLINE__&&team?.active?{coop:team.info()}:{}),
-      cam:camera.position.toArray(),aim:home.toArray(),direction:camera.quaternion.toArray(),fov:camera.fov,fracture:ship?.userData.fracture,model:ship?.children?.length,limit})
+      cam:camera.position.toArray(),aim:home.toArray(),direction:camera.quaternion.toArray(),fov:camera.fov,fracture:ship?.userData.fracture,model:ship?.children?.length,limit};
+    }
   };
 }

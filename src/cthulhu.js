@@ -28,16 +28,27 @@ void main(){
     float mantle=.00145*sin(92.*v.y+sin(v.x*58.+v.z*21.))*sin(77.*v.x+v.y*14.);
     v+=normal*mantle;
   #endif
+  // The brow projects past the skull. Above it the mantle recedes by
+  // almost a kilometre; the eyes stay on the same leading plane as the lids.
+  skin=v;
+  #ifndef ARM
+    float back=smoothstep(-.015,.40,-v.z+.054);
+    float skull=smoothstep(.655,.875,v.y);
+    v.z+=.060*smoothstep(.015,.231,v.z)-back*.59-skull*.18;
+    v.x+=.095*skull*back+.035*back*sin(v.y*8.);
+    v.y+=max(v.y-.717,0.)*.87;
+    v.y+=.074*smoothstep(.28,.65,abs(v.x))*smoothstep(.30,.66,v.y);
+    v.z-=.25*smoothstep(.53,.85,abs(v.x))*back;
+  #endif
   vec4 wp=modelMatrix*vec4(v,1.);
   P=wp.xyz;
   N=normalize((normalMatrix*normal)*mat3(viewMatrix));
-  skin=v;
   // Fold before interpolation so the final ring segment has no UV seam.
   armUV=vec2(uv.x,.5+abs(uv.y-.5));
   gl_Position=projectionMatrix*viewMatrix*wp;
 }`;
 const fragmentShader=`
-uniform float flash,alpha,aggression,time;
+uniform float flash,alpha,aggression,time,rangeM;
 uniform vec3 flareDir;
 varying vec3 N,P,skin;
 varying vec2 armUV;
@@ -79,22 +90,39 @@ void main(){
   float dist=length(cameraPosition-P);
   float mist=1.-exp(-.00128*dist);
   vec3 vapor=vec3(.26,.38,.47)+vec3(.24,.32,.41)*flash;
+  // Extinction depends on the actual depth at this fragment, not the
+  // distance to an object's origin. Far ridges vanish before the feelers.
+  float depth=dist/max(1.,rangeM);
+  float air=smoothstep(.50,1.69,depth);
+  float high=smoothstep(.32,.73,-view.y);
+  float lightPath=pow(max(0.,dot(-view,flareDir)),8.)*flash;
+  float transmittance=1.-(.042+.67*air+.10*high)*(1.-.58*lightPath);
   #ifdef BODY
     float local=pow(max(0.,dot(-view,flareDir)),12.);
     float strip=smoothstep(-.23,.89,dot(n,normalize(flareDir+vec3(.0,.33,.0))));
-    float wetEdge=strip*(.2+.8*ridge)*(.35+rim+wet*.84);
-    float air=smoothstep(480.,2370.,dist);
-    vec3 black=mix(vec3(.014,.033,.052),vec3(.053,.085,.13),air);
-    col=black+col*(.25-.10*air)+wetEdge*vec3(.036,.059,.071);
-    col+=vec3(.45,.65,.86)*flash*local*(.08+.85*wetEdge+.44*rim);
+    float wetEdge=strip*(.19+.81*ridge)*(.4+rim+wet*.84);
+    vec3 black=mix(vec3(.004,.010,.020),vec3(.06,.108,.152),air);
+    col=black+col*(.13-.07*air)+wetEdge*vec3(.022,.039,.054);
+    float scar=smoothstep(.57,.69,ripple+.05*groove);
+    col+=vec3(.41,.62,.89)*flash*local*(.032+.93*wetEdge+.55*rim+.115*scar);
+    col+=vec3(.056,.093,.14)*lightPath*(1.-air)*key;
+    float relief=smoothstep(.08,.325,skin.z);
+    col*=.81+.19*relief;
     float beard=smoothstep(.25,.36,skin.z)*smoothstep(.18,.46,skin.y);
-    col=mix(col,col*.42+vec3(.016,.034,.049)+
-      vec3(.12,.177,.218)*(.19+.48*key+.29*rim+.6*local*flash)*(.60+.4*ridge),beard);
+    col=mix(col,col*.47+vec3(.006,.015,.023)+
+      vec3(.067,.115,.145)*(.12+.41*key+.43*rim+1.53*lightPath)*(.56+.44*ridge),beard);
     vec3 eye=vec3(abs(skin.x),skin.y,skin.z)-vec3(.082,.682,.24);
     float corona=exp(-length(eye*vec3(23.,39.,17.))*2.4);
-    col+=vec3(.41,.145,.028)*corona;
+    col+=vec3(.31,.092,.016)*corona;
+    // Ridges catch light through a narrow break; the unlit side is a silhouette.
+    col+=vec3(.064,.103,.124)*rim*(.22+.46*relief+.43*local)*(1.-air);
+    col+=vec3(.18,.28,.36)*flash*relief*key*(.22+rim*.64+.20*ridge);
+    float crease=1.-smoothstep(.032,.127,abs(skin.y-.685));
+    col*=1.-crease*relief*.31;
   #elif defined(EYE)
-    col=mix(vec3(.73,.37,.125),vec3(1.,.48,.152),aggression);
+    col=mix(vec3(.74,.284,.070),vec3(1.,.47,.123),aggression);
+    col+=vec3(.29,.24,.12)*lightPath;
+    transmittance=.974;
   #else
     // Twin rows of suckers follow the inner bend, changing scale toward
     // the tip. Use path UVs, so their spacing survives the downswing.
@@ -116,7 +144,8 @@ void main(){
   #ifdef ARM
     gl_FragColor=vec4(col,alpha*smoothstep(2.,5.5,dist)*smoothstep(.005,.173,armUV.x));
   #else
-    gl_FragColor=vec4(col,alpha);
+    float opacity=alpha*clamp(transmittance,.035,1.);
+    gl_FragColor=vec4(col*opacity,opacity);
   #endif
 }`;
 
@@ -156,8 +185,8 @@ function anatomy(){
     body(.355*s,.125,.043,.116,.217,.118,.34*s);
     body(.081*s,.716,.192,.102,.043,.057,.32*s,-.05*s);
     body(.088*s,.662,.193,.073,.031,.047,.29*s);
-    body(.082*s,.682,.236,.0115,.0048,.012,.17*s,0,0,eyes);
-    body(.121*s,.697,.214,.005,.002,.006,.20*s,0,0,eyes);
+    body(.082*s,.682,.236,.0105,.0050,.012,.22*s,0,0,eyes);
+    body(.113*s,.696,.231,.0034,.0027,.006,.20*s,0,0,eyes);
     for(let j=0;j<6;j++){
       const u=.019*j;
       add([[s*(.018+u),.711+j*.009,.217-j*.008],[s*(.042+u),.842,.143-u*.44],
@@ -194,6 +223,16 @@ function anatomy(){
       a.setXYZ(31*j+i,p.x,p.y,p.z-.025*sin(t*PI));
     }
     g.computeVertexNormals();pieces.push(g);
+    // A nearer arch stands in front of the far wing and the raised
+    // tendrils. The tip curls back through wisps on its way into the sea.
+    const arc=s<0?[
+      [.14,-.1,.032],[.24,.42,.026],[.30,.617,.16],[.368,.733,.215],
+      [.44,.767,.22],[.478,.706,.21],[.453,.642,.164],[.421,.643,.139],[.414,.695,.152]
+    ]:[
+      [.13,-.11,.19],[.14,.277,.21],[.206,.506,.265],[.28,.619,.252],
+      [.372,.599,.18],[.417,.652,.12],[.427,.711,.133],[.416,.744,.164],[.402,.754,.17]
+    ];
+    add(arc.map(([x,y,z])=>[s*x,y,z]),t=>.00081+.063*(1-t)**1.29*(1.+.035*sin(t*148)),0,88,14);
     // No two surface breaks or tips follow the same spiral.
     const tendrils=s<0?[
       [[.24,-.18,-.18],[.31,.06,-.13],[.35,.39,-.06],[.44,.58,.06],[.64,.66,.1],
@@ -248,6 +287,10 @@ function strikingArm(material){
   const mesh=new T.Mesh(g,material);mesh.frustumCulled=false;
   const pts=Array.from({length:n+1},()=>vec());
   const tangent=vec(),normal=vec(),binormal=vec();
+  const normals=new T.BufferAttribute(new Float32Array(p.length),3).setUsage(T.DynamicDrawUsage);
+  g.setAttribute('normal',normals);
+  const cs=Float32Array.from({length:segments},(_,j)=>cos(2*PI*j/segments));
+  const sn=Float32Array.from({length:segments},(_,j)=>sin(2*PI*j/segments));
   function sweep(m,t){
     // Nonuniform rings resolve the pointed tip and guarantee a vertex
     // ring precisely on the part which the authoritative model contacts.
@@ -262,12 +305,16 @@ function strikingArm(material){
       binormal.crossVectors(tangent,normal).normalize();normal.crossVectors(binormal,tangent).normalize();
       const radius=scale*armRadius(m,u)*(1+.028*sin(u*219+t*.35)*min(1,abs(i-at)));
       for(let j=0;j<segments;j++){
-        const r=2*PI*j/segments,cs=cos(r)*radius,sn=sin(r)*radius;
-        uv[(i*segments+j)*2]=u;
-        attr.setXYZ(i*segments+j,a.x+cs*normal.x+sn*binormal.x,a.y+cs*normal.y+sn*binormal.y,a.z+cs*normal.z+sn*binormal.z);
+        const k=i*segments+j;
+        const dx=cs[j]*normal.x+sn[j]*binormal.x;
+        const dy=cs[j]*normal.y+sn[j]*binormal.y;
+        const dz=cs[j]*normal.z+sn[j]*binormal.z;
+        uv[k*2]=u;
+        normals.setXYZ(k,dx,dy,dz);
+        attr.setXYZ(k,a.x+radius*dx,a.y+radius*dy,a.z+radius*dz);
       }
     }
-    g.attributes.uv.needsUpdate=true;attr.needsUpdate=true;g.computeVertexNormals();
+    g.attributes.uv.needsUpdate=true;attr.needsUpdate=true;normals.needsUpdate=true;
   }
   return {mesh,sweep};
 }
@@ -281,7 +328,7 @@ export function oldOnes(scene){
   const layer={behemoth:{value:film.texture},viewport:{value:new T.Vector2()},veil:{value:0}};
   function create(){
     const form=new T.Group();
-    const uniforms={time:{value:0},alpha:{value:0},flash:{value:0},aggression:{value:0},flareDir:{value:vec()}};
+    const uniforms={rangeM:{value:1},time:{value:0},alpha:{value:0},flash:{value:0},aggression:{value:0},flareDir:{value:vec()}};
     function ink(defines){
       return new T.ShaderMaterial({defines,vertexShader,fragmentShader,uniforms,transparent:!!defines.ARM,
         depthWrite:true,side:T.DoubleSide,forceSinglePass:true,toneMapped:false});
@@ -296,7 +343,7 @@ export function oldOnes(scene){
   function paint(renderer,camera,dim){
     if(!layer.veil.value)return;
     layer.viewport.value.copy(dim);
-    const ratio=min(.68,545/dim.y);
+    const ratio=min(.68,550/dim.y);
     film.setSize(max(1,Math.round(dim.x*ratio)),max(1,Math.round(dim.y*ratio)));
     renderer.setRenderTarget(film);renderer.setClearColor(0,0);
     renderer.render(backdrop,camera);
@@ -304,16 +351,21 @@ export function oldOnes(scene){
   }
   function tick(s,t,dir,flash,dive,hidden,death){
     let index=0,threat=0,soft=0;
-    if(!hidden&&death<2&&dive<.05){
+    if(!hidden&&death<2&&dive<.98){
       for(const m of s.monsters||[]){
-        const strength=m.alpha*(1-ease(1.45,2,death));
+        const strength=m.alpha*(1-ease(1.45,2,death))*(1-ease(.30,.98,dive));
         if(strength<=0)continue;
         const {form,uniforms,arm}=pool[index++]||create();
-        const y=-(m.distant?.278:.298)*m.height+1.27*sin(t*.16+m.id);
+        const d=max(1,Math.hypot(s.x-m.x,s.z-m.z));
+        const H=m.height,R=min(H,d*.94);
+        // Much of the body is below the surface. Keep the brow below the
+        // cloud ceiling even when the dome and outer arms go off screen.
+        const eye=min(H*.274,d*.224);
         form.visible=true;
-        form.position.set(m.x,y,m.z);
-        form.rotation.y=Math.atan2(s.x-m.x,s.z-m.z);
-        form.scale.set(1.32*m.height,m.height,.58*m.height);
+        form.position.set(m.x,eye-.682*R+1.27*sin(t*.16+m.id),m.z);
+        form.rotation.y=Math.atan2(s.x-m.x,s.z-m.z)+.132*(m.side||1);
+        form.scale.set(min((m.distant?2.10:2.01)*H,1.91*d),R,min(1.19*H,.955*d));
+        uniforms.rangeM.value=d;
         uniforms.time.value=t;uniforms.alpha.value=strength;
         uniforms.flash.value=flash;uniforms.flareDir.value.copy(dir);
         uniforms.aggression.value=m.phase!=='idle'?1:m.angered?.65:.03;

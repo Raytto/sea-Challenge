@@ -1,6 +1,6 @@
 // Shared WebSocket payloads. All integers are little-endian. The wire format
 // is quantized only at the boundary. Never feed rounded poses back to a room.
-import {isBoard,playable} from './catalog.js';
+import {isRider,playable} from './catalog.js';
 
 export const VERSION=1, INPUT=1, FULL=2, NEAR=3, WATCH=4;
 export const PARTS=['bow','port','starboard','stern','drive','rudder'];
@@ -44,7 +44,7 @@ export function writeBoat(d,p,seat) {
     if(!m.hp||m.off)rig|=8<<k;
   }
   if(c&&c.glassSide&&!c.glass)damage|=c.glassSide<0?64:128;
-  const board=isBoard(s.id);
+  const board=isRider(s.id);
   if((board||s.id==='kayak')&&s.stroke>=0)rig=(s.strokeSide>0?128:0)|Math.max(1,q(s.stroke,127,127));
   // Boards have no throttle. Use its byte for stance and grip/balance, and
   // the high flag nibble for lean. Keep every remote record at 32 bytes.
@@ -53,6 +53,14 @@ export function writeBoat(d,p,seat) {
   d.setUint8(p+29,rig);
   d.setUint8(p+30,(s.brace>.5?1:0)|(!seat.session.connected?2:0)|(s.dead||seat.result?4:0)|
     (s.capsizing?8:0)|(board?(7+q(s.lean,7,7))<<4:0));
+  // The panel has no glass and its stance is always prone. Use the spare
+  // stance nibble and redundant damage byte to retain loss phase through
+  // reconnects, even if the very first snapshot is mid-flight.
+  if(s.id==='panel'&&s.lostAt>=0){
+    const elapsed=Math.min(511,Math.max(0,s.tick-s.lostAt));
+    d.setUint8(p+28,128|(s.lossSide<0?64:0)|((elapsed>>8)<<4)|q(s.balance,15,15));
+    damage=elapsed&255;
+  }
   d.setUint8(p+31,damage);
 }
 
@@ -62,13 +70,20 @@ export function readBoat(d,p) {
   const parts={};
   for(let k=0;k<6;k++)parts[PARTS[k]]=d.getUint8(p+22+k)/255;
   const pose=d.getUint8(p+28),stroke=d.getUint8(p+29);
-  const board=isBoard(ship)?{stance:(pose>>4)/15,balance:(pose&15)/15,lean:((flags>>4)-7)/7,
+  const board=isRider(ship)?{stance:(pose>>4)/15,balance:(pose&15)/15,lean:((flags>>4)-7)/7,
     stroke:stroke?(stroke&127)/127:-1,strokeSide:stroke&128?1:-1,throttle:stroke?1:0}:null;
+  let damageFlags=d.getUint8(p+31);
+  if(ship==='panel'){
+    const gone=(pose&128)!==0;
+    board.lostAt=gone?Math.max(0,d.getUint32(8,true)-((pose&16)*16+damageFlags)):-1;
+    board.lossSide=gone&&(pose&64)?-1:1;
+    if(gone){board.stance=0;damageFlags=PARTS.reduce((v,k,i)=>v|(!parts[k]?1<<i:0),0)}
+  }
   return {seatId,ship,x:d.getInt32(p+2,true)/100,z:d.getInt32(p+6,true)/100,
     vx:d.getInt16(p+10,true)/100,vz:d.getInt16(p+12,true)/100,heading:d.getInt16(p+14,true)/turn,
     yawRate:d.getInt16(p+16,true)/1000,pitch:d.getInt8(p+18)/80,roll:d.getInt8(p+19)/40,
     health:d.getUint8(p+20)/255,flood:d.getUint8(p+21)/255,parts,throttle:d.getInt8(p+28)/127,
-    ...board,rigOrPaddle:stroke,flags:flags&15,damageFlags:d.getUint8(p+31),
+    ...board,rigOrPaddle:stroke,flags:flags&15,damageFlags,
     braced:!!(flags&1),offline:!!(flags&2),dead:!!(flags&4)};
 }
 
@@ -89,7 +104,9 @@ function writeOwn(d,p,seat){
   d.setUint16(p+64,s._braceTicks,true);d.setUint8(p+66,s._released);
   d.setUint8(p+67,(s._spent?1:0)|(s._primed?2:0));
   d.setInt8(p+68,s.capsizing);d.setUint8(p+69,hp(s.hit));d.setInt16(p+70,q(s.windHeading,1e4),true);
-  d.setFloat32(p+72,s._tipped,true);
+  // A plank has no capsize timer. Store an exact signed tick instead.
+  if(s.id==='panel')d.setInt32(p+72,s.lostAt>=0?(s.lostAt+1)*s.lossSide:0,true);
+  else d.setFloat32(p+72,s._tipped,true);
   d.setUint32(p+76,seat.appliedAt||s.tick,true);
   if(s.rig){
     for(let k=0;k<3;k++){
@@ -105,7 +122,7 @@ function writeOwn(d,p,seat){
   }else{
     d.setFloat32(p+80,s.stroke,true);d.setInt8(p+84,s.strokeSide);d.setInt8(p+85,s.paddleDir);
     d.setInt8(p+86,s._strokeTurn);d.setFloat32(p+88,s._sweep,true);
-    if(isBoard(s.id)){
+    if(isRider(s.id)){
       d.setInt8(p+87,q(s.lean,127,127));d.setUint16(p+92,q(s.balance,65535,65535),true);
       d.setUint16(p+94,q(s.stance,65535,65535),true);
     }
@@ -117,7 +134,7 @@ function readOwn(d,p){
     x:d.getInt32(16,true)/100,z:d.getInt32(20,true)/100,heading:d.getInt16(24,true)/turn,
     speed:d.getInt16(26,true)/100,parts:{},_braceTicks:d.getUint16(p+64,true),_released:d.getUint8(p+66),
     _spent:!!(flags&1),_primed:!!(flags&2),capsizing:d.getInt8(p+68),hit:d.getUint8(p+69)/255,
-    windHeading:d.getInt16(p+70,true)/1e4,_tipped:d.getFloat32(p+72,true),appliedAt:d.getUint32(p+76,true)};
+    windHeading:d.getInt16(p+70,true)/1e4,_tipped:d.getFloat32(p+72,true),departure:d.getInt32(p+72,true),appliedAt:d.getUint32(p+76,true)};
   for(let k=0;k<4;k++)v[motion[k]]=d.getFloat32(p+4+k*4,true);
   for(let k=0;k<12;k++)v[trim[k]]=d.getInt16(p+20+2*k,true)/units[k];
   for(let k=0;k<10;k++)(k<4?v:v.parts)[gauges[k]]=d.getUint16(p+44+2*k,true)/60000;
@@ -125,7 +142,12 @@ function readOwn(d,p){
   return v;
 }
 export function correctShip(s,own){
-  const {extra,lifeId,mask,appliedAt,...motion}=own;
+  const {extra,lifeId,mask,appliedAt,departure,...motion}=own;
+  if(s.id==='panel'){
+    delete motion._tipped;
+    s.lostAt=Math.abs(departure||0)-1;
+    s.lossSide=departure<0?-1:1;
+  }
   Object.assign(s,motion);
   const d=view(extra);
   if(s.rig){
@@ -141,7 +163,7 @@ export function correctShip(s,own){
   }else{
     s.stroke=d.getFloat32(0,true);s.strokeSide=d.getInt8(4);s.paddleDir=d.getInt8(5);
     s._strokeTurn=d.getInt8(6);s._sweep=d.getFloat32(8,true);
-    if(isBoard(s.id)){
+    if(isRider(s.id)){
       s.lean=d.getInt8(7)/127;s.balance=d.getUint16(12,true)/65535;s.stance=d.getUint16(14,true)/65535;
     }
   }

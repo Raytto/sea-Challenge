@@ -2,6 +2,11 @@ import {Euler,Quaternion,Vector3} from 'three';
 import {clamp,mix,sides} from './kit.js';
 
 const pi=Math.PI, sin=Math.sin, cos=Math.cos;
+export const companionSplash=62/60;
+export function companionAge(s){
+  const tick=s.tick??60*(s.t||0);
+  return Number.isFinite(s.lostAt)&&s.lostAt>=0&&tick>=s.lostAt?(tick-s.lostAt)/60:-1;
+}
 const vec=()=>new Vector3(), quat=()=>new Quaternion();
 function ease(a,b,v) {
   const u=clamp((v-a)/(b-a));
@@ -17,7 +22,8 @@ export function boardPose(role) {
     side,shoulder:vec(),elbow:vec(),wrist:vec(),handQ:quat(),
     hip:vec(),knee:vec(),ankle:vec(),footQ:quat()
   }));
-  const pose={hip:vec(),neck:vec(),head:vec(),bodyQ:quat(),headQ:quat(),limbs};
+  const pose={hip:vec(),neck:vec(),head:vec(),bodyQ:quat(),headQ:quat(),limbs,
+    lost:-1,level:0,impact:0,opacity:1,visible:true};
   const {hip,head,neck,bodyQ,headQ}=pose;
   const axis=vec(),pole=vec(),target=vec(),q=quat(),pelvis=quat(),euler=new Euler();
   const turn=(out,x,y,z,order='YXZ')=>out.setFromEuler(euler.set(x,y,z,order));
@@ -52,14 +58,45 @@ export function boardPose(role) {
     const sweep=clamp(Math.abs(s._strokeTurn||0)*(1-(s._sweep??1)));
     const heave=sin(3.26*t), sway=sin(2.52*t+.4);
     const yaw=swimmer?pi:0;
+    // Reconstruct the entire throw from the simulation tick, even when
+    // seeking into a replay or receiving the first distant crew sample.
+    const age=swimmer?companionAge(s):-1;
+    const lost=pose.lost=age>=0?age+elapsed:-1;
+    // After separation, balance belongs to the remaining rider. Its
+    // immediate drop must not drag the other swimmer's hands off the rail.
+    const grip=lost<0?slip:0;
+    const direction=s.lossSide===-1?-1:1;
+    const air=lost<0?0:sin(pi*clamp((lost-.13)/(companionSplash-.13)));
     if(swimmer) {
       // Face the board, with the shoulders mostly submerged and the fingers
       // hooked over the moulding. A broken cross rail exposes the next edge.
       const rail=s.parts?.bow===0?-.84:-1.30;
-      hip.set(.338+.023*sway+.035*lean,-.356+.027*heave-.084*slip,rail-.439-.189*slip);
+      hip.set(.338+.023*sway+.035*lean,-.356+.027*heave-.084*grip,rail-.439-.189*grip);
       turn(bodyQ,-.345+.062*sway,pi+.056*heave,.067*lean+.06*heave);
       turn(headQ,.084+.057*heave,pi+.33+.14*sway,.072*sway);
       turn(pelvis,0,pi,.063*sway);
+      pose.visible=lost<4.8;
+      pose.opacity=1-ease(3.82,4.8,lost);
+      pose.level=ease(.086,.395,lost);
+      pose.impact=ease(companionSplash-.086,companionSplash+.04,lost)*
+        (1-ease(companionSplash+.046,companionSplash+.465,lost));
+      if(lost>=0) {
+        afloat=0;
+        const lift=ease(0,.13,lost),flight=clamp((lost-.13)/(companionSplash-.13));
+        const drift=Math.max(0,lost-companionSplash),release=ease(.031,.294,lost);
+        const travel=clamp((lost-.071)/(companionSplash-.071));
+        const arc=4.905*(companionSplash-.13)**2*flight*(1-flight);
+        hip.x=mix(hip.x,direction*1.76,travel)+direction*(.57*drift+.27*(1-Math.exp(-5*drift)));
+        hip.z=mix(hip.z,-.86,flight*flight)+1.38*drift;
+        hip.y=mix(hip.y,-.166,lift)+arc-.254*flight-.41*sin(pi*clamp(drift/.45))
+          +ease(0,.43,drift)*(.029*heave+.054*sin(8*drift)*(1-ease(.45,1.65,drift)));
+        // The lower shoulder trails the loose hand, then the vest rights
+        // the torso after the first brief dip beneath the surface.
+        const bank=direction*(.711*air-.139*flight)+.091*sway;
+        bodyQ.slerp(turn(q,-.243+.174*air,pi-.433*direction,bank),release);
+        headQ.slerp(turn(q,.144-.147*air,pi-.584*direction+.11*heave,.76*bank),release);
+        turn(pelvis,0,pi-.344*direction*release,.063*sway+.45*bank*release);
+      }
     } else {
       const deck=surf?.081:.114;
       const crouch=rise*(.18*brace+.076*Math.abs(lean)+.013*heave);
@@ -97,9 +134,18 @@ export function boardPose(role) {
       const kick=k*sin(7.41*t+.53);
       if(swimmer) {
         const rail=s.parts?.bow===0?-.84:-1.30;
-        wrist.set(.338-k*.211,.16-.054*slip,rail-.012-.157*slip);
-        turn(handQ,-.044-.8*slip,pi,.065*k);
+        wrist.set(.338-k*.211,.16-.054*grip,rail-.012-.157*grip);
+        turn(handQ,-.044-.8*grip,pi,.065*k);
         pole.set(-k*.83,-.58,-.29);
+        if(lost>=0) {
+          const first=k===-direction;
+          const letGo=first?ease(.017,.178,lost):ease(.082,.243,lost);
+          const raise=air*(first?.53:.39);
+          wrist.lerp(target.copy(shoulder).add(axis.set(-k*(.396+.049*sway),
+            -.086+raise+.074*k*heave,.183+.106*k*sway)),letGo);
+          handQ.slerp(turn(q,-.487+.905*air,pi-.978*k,-.46*k*air),letGo);
+          pole.lerp(target.set(-k*.719,-.406+.57*air,-.679),letGo);
+        }
       } else {
         // Reach, catch, push past the waist, then recover elbow first. The
         // far hand steadies the board while the active hand is submerged.
@@ -159,8 +205,8 @@ export function boardPose(role) {
       const swim=swimmer?1:afloat;
       if(swim) {
         const facing=swimmer?-1:1;
-        ankle.lerp(target.copy(hip).add(axis.set(facing*k*.136,-.572+.119*kick,
-          facing*(.46+.124*kick))),swim);
+        ankle.lerp(target.copy(hip).add(axis.set(facing*k*(.136+.14*air),-.572+.119*kick+.38*air,
+          facing*(.46+.124*kick+.125*air))),swim);
         turn(q,-.796+.186*kick,yaw-.283*k,0);
         footQ.slerp(q,swim);
         pole.lerp(target.set(.28*k*facing,-.28,-facing),swim);

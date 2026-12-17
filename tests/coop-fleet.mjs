@@ -345,6 +345,85 @@ test('15 panels and 15 surfboards stay within the same 3 batches at each detail 
   remote.dispose();
 });
 
+test('a remote free swimmer follows the dive once and has no hull or wreck batch',()=>{
+  const s=createSim('swim',123,1),scene=new T.Scene(),remote=remoteFleet(scene);
+  const boats=fleet().map((b,i)=>({...b,ship:'swim',stance:i/29,stroke:i/30,balance:1-i/29}));
+  const before=structuredClone({s,boats});
+  for(const near of [true,false]){
+    remote.begin(s,0);
+    for(const b of boats){
+      const level=waterline(s,{...b,stance:0},near);
+      const y=waterline(s,b,near);
+      const depth=1.6*b.stance*b.stance*(3-2*b.stance);
+      assert.ok(Math.abs(y+depth-level)<1e-7);
+      assert.equal(waterline(s,{...b,y},near),y);
+      remote.put(b,y,near,22);
+    }
+    remote.end();
+    assert.equal(remote.info().vesselDraws,1);
+    assert.ok(remote.info().triangles<10000);
+    const pixels=scene.getObjectByName('board riders');
+    assert.equal(pixels.count%30,0);
+    assert.ok(pixels.instanceMatrix.array.every(Number.isFinite));
+    assert.equal(scene.children[0].children.filter(c=>c.isInstancedMesh).length,1);
+    const root=new T.Matrix4();
+    pixels.getMatrixAt(pixels.count-pixels.count/30,root);
+    const last=boats.at(-1),p=new T.Vector3().setFromMatrixPosition(root);
+    assert.ok(Math.abs(p.x-last.x)<.18&&Math.abs(p.y-waterline(s,last,near))<.31);
+  }
+  assert.deepEqual({s,boats},before);
+  remote.dispose();
+});
+
+test('a panel companion releases, lands on the local surface and vanishes on the shared tick',()=>{
+  const s=createSim('panel',77,7),scene=new T.Scene(),remote=remoteFleet(scene);
+  const boat={...fleet()[0],ship:'panel',x:0,z:0,heading:0,roll:.3,pitch:.22,lostAt:100,balance:0,lossSide:-1};
+  function draw(age){
+    const b={...boat,tick:boat.lostAt+age};
+    remote.begin(s,0);remote.put(b,waterline(s,b,true),true,4);remote.end();
+    const heads=[],mesh=scene.getObjectByName('board riders'),m=new T.Matrix4();
+    for(let i=0;i<mesh.count;i++){
+      mesh.getMatrixAt(i,m);
+      if(Math.abs(new T.Vector3().setFromMatrixScale(m).x-.244)<.001)
+        heads.push(new T.Vector3().setFromMatrixPosition(m));
+    }
+    return heads;
+  }
+  assert.equal(draw(-1).length,2);
+  const air=draw(35)[1],landed=draw(62)[1];
+  assert.ok(air.y>water(s,air.x,air.z)+.84);
+  assert.ok(Math.abs(landed.y-water(s,landed.x,landed.z))<.51);
+  assert.ok(landed.x<-1.25);
+  boat.lossSide=1;
+  assert.ok(draw(62)[1].x>1.25);
+  assert.equal(draw(287).length,2);
+  assert.equal(draw(288).length,1);
+  assert.equal(draw(0).length,2);
+  remote.dispose();
+});
+
+test('spectators can orbit under a swimmer and return to the overhead view',t=>{
+  dom(t);
+  const s=createSim('speed',73,1),home=new T.Vector3(),camera=new T.PerspectiveCamera(59,1366/768,.065,9500);
+  const team=createCoopFleet(new T.Scene(),new Node('canvas'),camera,home);
+  const b={...fleet()[0],ship:'swim',x:0,z:0,stance:1,balance:.45};
+  const data={watch:true,focus:b.seatId,self:0,boats:[b],supplies:[],events:[]};
+  const draw=(elev)=>{
+    team.set(data);
+    const s1=team.prepare(s,.016,1,true,{orbit:0,elev,zoom:1});
+    team.paint(s1,.016,true);
+    return Math.atan2(camera.position.y-home.y,Math.hypot(camera.position.x-home.x,camera.position.z-home.z));
+  };
+  assert.ok(Math.abs(draw(-8)+75*Math.PI/180)<1e-6);
+  assert.equal(team.tracked,b);
+  assert.ok(camera.position.y<water(s,0,0)-1.6);
+  assert.equal(team.info().vesselDraws,1);
+  data.focus=0;
+  assert.ok(draw(0)>1);
+  assert.equal(team.tracked,null);
+  team.clear();
+});
+
 test('the spectator can follow either board without camera jumps between prone and standing',t=>{
   dom(t);
   const s=createSim('speed',110,1),home=new T.Vector3(),camera=new T.PerspectiveCamera(59,1366/768,.065,9500);

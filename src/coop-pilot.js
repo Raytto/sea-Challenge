@@ -1,29 +1,25 @@
 import {animateMonsters,predict,syncSea} from './coop-physics.js';
 import {correctShip,NEAR} from './coop-wire.js';
-import {createSim} from './sim.js';
+import {createSim,water} from './sim.js';
+import {between as blend,SeaClock,sample,Wake} from './coop-motion.js';
+export {sample};
 
 const tau=2*Math.PI;
 const wrap=n=>n-tau*Math.floor(n/tau+.5);
 const sat=n=>Math.min(1,Math.max(0,n));
 const copy=structuredClone;
-function blend(a,b,f){
-  const out={...b};
-  for(const field of ['x','z','y','pitch','roll','speed','vx','vz','yawRate','throttle','stance','balance','lean']){
-    if(Number.isFinite(a[field])&&Number.isFinite(b[field]))out[field]=a[field]+(b[field]-a[field])*f;
+function historyPose(s){
+  // Checkpoints for reconciliation are short-lived. Events are immutable.
+  // Copy the handful of mutable, nested structures rather than serialising
+  // the world, wave packets and rig history sixty times per second.
+  const {monsters,splashes,claims,patches,...v}=s;
+  v.parts={...s.parts};
+  if(v.rig){
+    v.rig={...s.rig,events:s.rig.events.slice()};
+    for(const k of ['masts','guns','panels','crew'])v.rig[k]=s.rig[k].map(x=>({...x}));
   }
-  if(a.stroke>=0&&b.stroke>=0&&a.strokeSide===b.strokeSide)out.stroke=a.stroke+(b.stroke-a.stroke)*f;
-  out.heading=wrap(a.heading+wrap(b.heading-a.heading)*f);
-  return out;
-}
-export function sample(track,tick){
-  const b=track.at(-1);
-  if(!b)return;
-  for(let i=1;i<track.length;i++){
-    const x=track[i-1],y=track[i];
-    if(y.tick>=tick)return blend(x,y,sat((tick-x.tick)/Math.max(1,y.tick-x.tick)));
-  }
-  const dt=Math.min(track.length===1?.46:.88,Math.max(0,(tick-b.tick)/60));
-  return {...b,x:b.x+dt*b.vx,z:b.z+dt*b.vz,heading:wrap(b.heading+dt*b.yawRate)};
+  if(v.cabin)v.cabin=copy(v.cabin);
+  return v;
 }
 
 // Decouple the simulation snapshot from the renderer. Once an authoritative
@@ -36,12 +32,24 @@ export class Pilot {
     this.watch=!message.self;
     this.id=message.self?.seatId||0;
     this.pending=[];this.history=[];this.tracks=new Map();
+    this.wakes=new Map();this.sea=new SeaClock(w.tick,clock);
     this.at=clock;this.tick=w.tick;this.ms=0;this.error={x:0,y:0,z:0,heading:0};
     this.refit=null;this.inputs=0;
     this.maxCorrection=0;
     this.world(w);
     if(this.watch)syncSea(s,w.tick);
   }
+  rebase(message,now){
+    const live=this.s,sea=this.sea,wakes=this.wakes,tracks=this.tracks;
+    const previous={x:live.x+this.error.x,z:live.z+this.error.z,
+      y:live.y+this.error.y,heading:live.heading+this.error.heading};
+    const next=new Pilot(message,now);
+    Object.assign(live,next.s);
+    Object.assign(this,next,{s:live,sea,wakes,tracks});
+    if(!this.watch&&Math.abs(this.tick-sea.frame)<150)for(const k in previous)
+      this.error[k]=k==='heading'?wrap(previous[k]-live[k]):previous[k]-live[k];
+  }
+  forget(id){this.tracks.delete(id);this.wakes.delete(id)}
   world(w){
     this.supplies=(w.supplies||[]).map(v=>({...v,positionAt:w.tick}));
     const s=this.s;
@@ -86,21 +94,25 @@ export class Pilot {
     track.push(x);if(track.length>14)track.shift();this.tracks.set(id,track);
   }
   batch(m,at,rtt){
-    this.at=at;this.tick=m.tick;this.ms=Math.min(180,rtt/2);
+    if(m.tick<this.tick)return;
+    this.at=at;this.tick=m.tick;this.ms=Math.min(180,(rtt||0)/2);
     if(m.type!==NEAR){
       const present=new Set(m.boats.map(b=>b.seatId));
-      for(const id of this.tracks.keys())if(!present.has(id))this.tracks.delete(id);
+      for(const id of this.tracks.keys())if(!present.has(id))this.forget(id);
     }
     for(const b of m.boats)this.boat({...b,tick:m.tick});
     if(this.watch||!m.own||this.s.dead||m.dead)return;
     const s=this.s,prev={x:s.x,y:s.y,z:s.z,heading:s.heading},before=s.tick;
+    // A long TCP stall can release whole seconds of obsolete corrections
+    // in one task. Keep remote history, skip driver rewind outside the window.
+    if(before-m.tick>36)return;
     const old=this.history.find(v=>v.tick===m.tick);
     // The last input actually applied by the room is the baseline. Never
     // replay a previously acknowledged sail toggle as a second rising edge.
     this.pending=this.pending.filter(x=>x.seq>m.seq);
     const publicState={monsters:s.monsters,splashes:s.splashes,claims:s.claims,patches:s.patches};
     if(old)Object.assign(s,old,publicState);
-    else if(m.tick>s.tick&&m.tick-s.tick<100){
+    else if(m.tick>s.tick&&m.tick-s.tick<=10){
       while(s.tick<m.tick)predict(s,s.tick+1>=m.own.appliedAt?m.own.mask:this.inputs);
     }
     this.history=this.history.filter(x=>x.tick<m.tick);
@@ -118,21 +130,18 @@ export class Pilot {
     }
     const dist=Math.hypot(prev.x-s.x,prev.z-s.z);
     this.maxCorrection=Math.max(dist,this.maxCorrection);
-    const retain=before>=m.tick-4&&dist<3.8&&Math.abs(prev.y-s.y)<4;
+    const sameView=Math.abs(m.tick-this.sea.frame)<150;
     for(const k in prev){
       const diff=prev[k]-s[k]+this.error[k];
-      this.error[k]=retain?Math.max(-2.7,Math.min(2.7,k==='heading'?wrap(diff):diff)):0;
+      this.error[k]=sameView?(k==='heading'?wrap(diff):diff):0;
     }
   }
   forward(mask){
-    const {monsters,splashes,...v}=this.s;
-    this.history.push(copy(v));
+    this.history.push(historyPose(this.s));
     if(this.history.length>70)this.history.shift();
     predict(this.s,mask);
   }
-  viewTick(now){
-    return this.tick+Math.min(74,Math.max(0,(now-this.at+this.ms)*.06));
-  }
+  viewTick(){return this.sea.frame}
   control(mask,seq){
     if(!seq)return;
     this.pending.push({seq,mask,tick:this.s.tick+1});
@@ -142,14 +151,18 @@ export class Pilot {
   update(t,dt){
     const s=this.s;
     if(s.dead)return;
-    const goal=Math.floor(this.viewTick(t));
+    const reference=this.tick+Math.max(0,(t-this.at+this.ms)*.06);
+    const goal=Math.floor(this.sea.advance(t,reference)+1e-8);
     if(this.watch){
       syncSea(s,goal);animateMonsters(s);
     }else{
       let cap=18;
       while(s.tick<goal&&cap-->0)this.forward(this.inputs);
     }
-    for(const k in this.error)this.error[k]*=Math.exp(-dt*12);
+    const a=this.error,h=Math.min(.064,dt);
+    const decay=1-Math.min(1-Math.exp(-h*10),h*8/Math.max(.01,Math.hypot(a.x,a.z)));
+    a.x*=decay;a.z*=decay;
+    a.heading*=Math.exp(-h*7);a.y*=Math.exp(-h*10);
   }
   boats(roster,now){
     const out=[],t=this.viewTick(now);
@@ -158,7 +171,13 @@ export class Pilot {
       const track=this.tracks.get(item.seatId);
       if(!track?.length)continue;
       const recent=track.length>1&&track.at(-1).tick-track.at(-2).tick<=15;
-      const b=sample(track,t-(this.watch?52:recent?6:12));
+      const delay=this.watch?52:recent?8:15;
+      let wake=this.wakes.get(item.seatId);
+      if(!wake||wake.life!==item.lifeId||wake.ship!==item.ship){
+        wake=new Wake(sample(track,t-delay),item.lifeId,t,delay);
+        this.wakes.set(item.seatId,wake);
+      }
+      const b=wake.follow(track,t,delay);
       if(!b.dead)out.push({...b,...item,offline:b.offline||item.status==='OFFLINE'});
     }
     return out;
@@ -172,10 +191,25 @@ export class Pilot {
   }
   render(frame){
     const s=this.s;
-    if(this.watch||s.dead)return frame();
-    const pose={x:s.x,y:s.y,z:s.z,heading:s.heading};
-    for(const k in pose)s[k]+=this.error[k];
-    try{return frame()}finally{Object.assign(s,pose)}
+    if(s.dead)return frame();
+    const {x,y,z,heading,roll,pitch,t,_clock,_scroll}=s;
+    const seconds=this.sea.frame/60,delta=seconds-_clock;
+    const fraction=Math.max(-1/60,Math.min(1/60,delta));
+    const sampleSea=!this.watch&&Math.abs(delta)>.022;
+    const waterBefore=sampleSea?water(s,x,z):0;
+    try{
+      s._clock=s.t=seconds;s._scroll=s._origin-seconds*s._celerity;
+      if(!this.watch){
+        s.x+=this.error.x+fraction*s.vx;s.z+=this.error.z+fraction*s.vz;
+        s.y+=this.error.y+(sampleSea?water(s,s.x,s.z)-waterBefore:fraction*(s._rise+s._heaveV));
+        s.heading+=this.error.heading+fraction*s.yawRate;
+        s.roll+=fraction*s._rollV;s.pitch+=fraction*s._pitchV;
+      }
+      return frame();
+    }finally{
+      s.x=x;s.y=y;s.z=z;s.heading=heading;s.roll=roll;s.pitch=pitch;
+      s.t=t;s._clock=_clock;s._scroll=_scroll;
+    }
   }
 }
 

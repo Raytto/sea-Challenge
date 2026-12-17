@@ -38,12 +38,13 @@ function member({ matchId, resultToken }) {
 // leaderboard, off the 60 Hz owner thread. No gameplay callback awaits SQL.
 export async function openCoopStore({ filename, classicFilename, rules, clock = Date.now }) {
   const worker = new Worker(new URL('./coop-store-worker.mjs', import.meta.url), {
-    workerData: { filename, classicFilename, rules }, env: {}, execArgv: []
+    workerData: { filename, classicFilename, rules, started: clock() }, env: {}, execArgv: []
   });
   const pending = new Map();
   let serial = 0;
   let closed = false;
   let closing;
+  let soloPending = 0;
   function stop() {
     closed = true;
     for (const task of pending.values()) task.reject(fail());
@@ -51,7 +52,8 @@ export async function openCoopStore({ filename, classicFilename, rules, clock = 
   }
   worker.on('error', stop);
   worker.on('exit', stop);
-  worker.on('message', ({ id, value, error }) => {
+  worker.on('message', ({ id, value, error, permits }) => {
+    if (permits !== undefined) soloPending = permits;
     const task = pending.get(id);
     if (!task) return;
     pending.delete(id);
@@ -60,7 +62,7 @@ export async function openCoopStore({ filename, classicFilename, rules, clock = 
   });
   function send(op, data = {}) {
     // Reserve space for the outcome of an entire fleet even under read load.
-    const limit = op === 'seal' || op === 'begin' ? 512 : 128;
+    const limit = op === 'seal' || op === 'begin' || op === 'sealSolo' ? 512 : 128;
     if (closed || closing || (op !== 'close' && pending.size >= limit)) return Promise.reject(fail());
     return new Promise((resolve, reject) => {
       const id = ++serial;
@@ -76,11 +78,22 @@ export async function openCoopStore({ filename, classicFilename, rules, clock = 
   }
   return {
     health: () => send('health'),
-    async begin({ matchId, roomId, seed, entries }) {
+    async begin({ matchId, roomId, seed, entries, soloAuth }) {
       const players = entries.map(({ seatId, resultToken, ship, displayName, avatarId, avatarSetVersion }) => ({
         seatId, ...member({ matchId, resultToken }), ship, displayName, avatarId, avatarSetVersion
       }));
-      return send('begin', { matchId, roomId, seed, players });
+      return send('begin', { matchId, roomId, seed, players, soloAuth });
+    },
+    get soloPending() { return soloPending; },
+    expireSolo: () => send('expireSolo'),
+    async soloPermit(data) {
+      return send('soloPermit', { ...member(data), authHash: data.authHash });
+    },
+    async sealSolo(data, digest, result) {
+      return send('sealSolo', { ...member(data), authHash: data.authHash, digest, result });
+    },
+    async leaveSolo(data) {
+      return send('leaveSolo', { ...member(data), authHash: data.authHash });
     },
     seal: data => send('seal', data),
     review: data => send('review', data),

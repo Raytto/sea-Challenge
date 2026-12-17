@@ -334,7 +334,7 @@ export function markSupply(w,s,id) {
 const sections=['bow','port','starboard','stern'];
 function repair(w,f,events) {
   const s=f.s;
-  if(s._offline||s.dead) return;
+  if(s._offline||s.dead||(s.id==='swim'&&s.stance>.25)) return;
   for(const p of w.supplies) {
     if(p.tick>w.tick||p.expires<=w.tick||s.claims.includes(p.id)||!crossedLog(f,p)) continue;
     let part=null,worst=1;
@@ -352,7 +352,7 @@ function repair(w,f,events) {
 }
 
 function cause(s) {
-  if(!s.dead||s.health>0) return;
+  if(!s.dead||s.health>0||s.id==='swim') return;
   const wave=s.event?.tick===s.tick?s.event.loss:0;
   const lip=s.breaker?.tick===s.tick?s.breaker.loss:0;
   const ship=s.collision?.tick===s.tick?s.collision.loss:0;

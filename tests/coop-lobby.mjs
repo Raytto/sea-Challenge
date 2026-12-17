@@ -6,7 +6,8 @@ import { openCoopStore } from '../server/coop-store.mjs';
 function fixture(options = {}) {
   let nonce = 0;
   const events = [];
-  const lobby = new Lobby({ rules: 'test-v1', maxSteps: 120, ...options,
+  // Exercise the authoritative room path independently of local handoff.
+  const lobby = new Lobby({ rules: 'test-v1', maxSteps: 120, localSingle: false, ...options,
     emit: (topic, target, event) => events.push({ topic, who: target.requestId ?? target.roomId, event }) });
   const create = (custom = {}) => lobby.create({ rules: 'test-v1', requestId: 'r' + ++nonce,
     ship: 'speed', avatarId: 1, avatarSetVersion: 1, displayName: '海' + nonce, ...custom });

@@ -13,7 +13,8 @@ const close=(a,b,eps=1e-6)=>assert.ok(Math.abs(a-b)<eps,`${a} != ${b}`);
 const world=(node,x=0,y=0,z=0)=>new T.Vector3(x,y,z).applyMatrix4(node.matrixWorld);
 
 // The man-of-war uses separately simulated masts, cannon and gunports.
-for(const id of Object.keys(SHIPS).filter(k=>k!=='galleon')) {
+// The free swimmer is a single articulated person with no breakable hull.
+for(const id of Object.keys(SHIPS).filter(k=>k!=='galleon'&&k!=='swim')) {
   test(id+' / hull, pose, geometry budgets and shader',()=>{
     const scene=new T.Scene(), fleet=createFleet(scene), hull=fleet.mount(id);
     assert.equal(hull.parent,scene);

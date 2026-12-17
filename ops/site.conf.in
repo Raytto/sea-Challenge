@@ -41,6 +41,11 @@ server {
         limit_req zone=sea_challenge_crew burst=360 nodelay;
         limit_req_status 429;
         client_max_body_size 4k;
+        # Only a finished local voyage can include a compressed input log.
+        location ~ ^/coop/v1/matches/[a-zA-Z0-9_-]+/finish$ {
+            client_max_body_size 1m;
+            proxy_pass http://127.0.0.1:18744;
+        }
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $sea_coop_connection;

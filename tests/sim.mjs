@@ -27,7 +27,7 @@ function helm(s) {
 }
 
 test('hulls and modes are unambiguous',()=>{
-  assert.deepEqual(Object.keys(SHIPS),['galleon',...ids,'panel','surf']);
+  assert.deepEqual(Object.keys(SHIPS),['galleon',...ids,'panel','surf','swim']);
   for (const id of ['all','constructor','__proto__',['rib'],null]) {
     assert.throws(()=>createSim(id,1),RangeError);
   }

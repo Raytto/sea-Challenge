@@ -16,7 +16,8 @@ async function until(callback){
 }
 async function fixture(t,waitMs=60000){
   let clock=0;
-  const app=await createCoopServer({automatic:false,now:()=>clock,testing:{waitMs}});
+  // These legacy cases deliberately exercise the all-authoritative path.
+  const app=await createCoopServer({automatic:false,now:()=>clock,testing:{waitMs,localSingle:false}});
   t.after(()=>app.close());
   await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+app.server.address().port;

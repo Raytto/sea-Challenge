@@ -2,9 +2,11 @@
 // The silhouettes share the yard's metre scale, colour space and fittings.
 import * as T from 'three';
 import {Batch,M,paint,ringXZ,sides} from './fleet/kit.js';
-import {boardPose} from './fleet/board-pose.js';
+import {boardPose,companionSplash} from './fleet/board-pose.js';
+import {swimmerPose} from './fleet/swimmer-pose.js';
 import {SHIPS,water} from './sim.js';
-import {isBoard} from './catalog.js';
+import {isBoard,isRider} from './catalog.js';
+import {swimDepth} from './ocean.js';
 
 const min=Math.min,max=Math.max,sin=Math.sin,cos=Math.cos,hypot=Math.hypot,PI=Math.PI;
 const zones=['','bow','port','starboard','stern','drive','rudder'];
@@ -34,6 +36,7 @@ export function topOf(boat){
     case 'yacht': return r&32?2.8:r&8?4.5:6.16;
     case 'kayak': return 1.13;
     case 'panel': return .61;
+    case 'swim': return .47;
     case 'surf': return .57+clamp(boat.stance||0)*clamp((boat.balance??1)*5)*(boat.braced?.91:1.16);
     default: return 1.52;
   }
@@ -46,10 +49,11 @@ export function waterline(s,b,close){
   const h=SHIPS[b.ship],w=h.beam*.42,p=b.parts||{};
   let y=water(s,b.x,b.z);
   if(close){
-    const d=h.length*.405,f=sin(b.heading),g=cos(b.heading);
+    const d=h.length*.405,f=sin(b.heading||0),g=cos(b.heading||0);
     y=.54*y+.12*(water(s,b.x+f*d,b.z-g*d)+water(s,b.x-f*d,b.z+g*d))+
       .11*(water(s,b.x+g*w,b.z+f*w)+water(s,b.x-g*w,b.z-f*w));
   }
+  if(b.ship==='swim')return y-swimDepth(b);
   const loss=.09*(2-(p.bow??1)-(p.stern??1))+.13*(2-(p.port??1)-(p.starboard??1));
   return y-w*((b.flood||0)*.48+loss);
 }
@@ -537,9 +541,10 @@ function ribbons(root){
     }
   }
   function wake(b,h,near){
-    const speed=hypot(b.vx||0,b.vz||0),push=clamp((speed-.5)/(.73*h.maxSpeed));
+    const speed=hypot(b.vx||0,b.vz||0),push=clamp((speed-.5)/(.73*h.maxSpeed))*
+      (b.ship==='swim'?.48*(1-clamp(swimDepth(b)/.39)):1);
     if(!push||b.dead||at+144>count)return;
-    const dx=sin(b.heading),dz=-cos(b.heading),n=near?12:5;
+    const dx=sin(b.heading||0),dz=-cos(b.heading||0),n=near?12:5;
     for(const side of sides){
       let lx,ly,lz,px,pz,fade;
       for(let i=0;i<=n;i++){
@@ -596,6 +601,10 @@ function ribbons(root){
   return {
     begin(s,t){state=s;time=t;at=0},
     wake,impact,
+    splash(x,z,age,power){
+      const u=clamp((age-companionSplash+.086)/.551);
+      ring(x,z,.26+u*.86,.14,sea,power,16);
+    },
     pickup(x,z,marked){
       const pulse=.5+.5*cos(time*3);
       ring(x,z,1.87+.28*pulse,.217,marked?light:green,.92,28);
@@ -619,8 +628,9 @@ function ribbons(root){
 
 // The animated crew share the player's joint solver. Every visible board
 // contributes pixels to this one box batch, including during a wipeout.
-function boardCrew(root){
+function boardCrew(root,traces){
   const poses={panel:boardPose('panel'),surf:boardPose('surf'),swimmer:boardPose('swimmer')};
+  const crawl=swimmerPose();
   const material=new T.MeshStandardMaterial({roughness:.65,metalness:.02,envMapIntensity:.44});
   const pixels=new T.InstancedMesh(new T.BoxGeometry(),material,30*2*32);
   pixels.name='board riders';pixels.count=0;pixels.frustumCulled=false;
@@ -633,6 +643,7 @@ function boardCrew(root){
   const anchor=new T.Vector3(),offset=new T.Vector3(),one=new T.Vector3(1,1,1);
   const navy=0x1c3453,carrot=0xff651e,mint=0x23d4bf,gold=0xffb52f,ink=0x102139;
   function emit(q,w,h,d,rgb){
+    if(pixels.count>=pixels.instanceMatrix.count)return;
     local.compose(at,q,scale.set(w,h,d));
     const i=pixels.count++;
     pixels.setMatrixAt(i,result.multiplyMatrices(base,local));
@@ -647,12 +658,50 @@ function boardCrew(root){
     at.lerpVectors(a,b,.5);
     emit(orientation.setFromUnitVectors(up,axis.normalize()),size,length+.024,size,rgb);
   }
+  function racer(boat,model,detail,sinking){
+    // Oxygen affects the stroke via swimmerPose. It is never a grip value
+    // and must not push this swimmer sideways as the breath runs out.
+    base.copy(model);
+    const {hip,bodyQ,head,headQ,limbs}=crawl(boat,sinking*1.84);
+    const orange=0xff5b24,blue=0x1752ac,skin=0xe39562;
+    block(hip,bodyQ,0,.267,0,.385,.538,.213,blue);
+    block(hip,bodyQ,0,.455,0,.436,.157,.224,orange);
+    block(head,headQ,0,-.009,0,.244,.216,.231,skin);
+    block(head,headQ,0,.079,.009,.259,.134,.251,orange);
+    if(detail){
+      block(hip,bodyQ,0,.019,0,.35,.154,.228,navy);
+      block(hip,bodyQ,0,.354,.109,.264,.042,.025,0xfff7dc);
+      block(head,headQ,0,.023,-.111,.255,.066,.036,ink);
+      block(head,headQ,0,.106,.014,.064,.087,.253,0xffd22f);
+      for(const k of sides)block(head,headQ,k*.063,.027,-.134,.085,.046,.026,0x6ce4fb);
+    }
+    for(const a of limbs){
+      link(a.shoulder,a.elbow,.121,skin);link(a.elbow,a.wrist,.094,skin);
+      if(detail){
+        block(a.wrist,a.handQ,0,0,-.071,.096,.063,.168,skin);
+        link(a.hip,a.knee,.152,navy);link(a.knee,a.ankle,.113,skin);
+        block(a.ankle,a.footQ,0,-.029,-.062,.104,.082,.214,skin);
+      }else link(a.hip,a.ankle,.132,navy);
+    }
+  }
   function draw(s,boat,model,role,detail,sinking){
     const swimmer=role==='swimmer',surf=role==='surf';
     const slip=boat.dead?clamp(sinking*2.6):role==='panel'?0:clamp((.19-(boat.balance??1))/.19);
     const afloat=slip*slip*(3-2*slip);
     const p=poses[role](boat,afloat);
-    if(afloat){
+    if(!p.visible)return;
+    if(p.lost>=0){
+      // After letting go, level the companion against the actual patch
+      // of sea reached by this throw, independent of the panel's roll.
+      horizontal.setFromAxisAngle(up,-boat.heading);
+      orientation.setFromRotationMatrix(model).slerp(horizontal,p.level);
+      anchor.setFromMatrixPosition(model);
+      offset.set(p.hip.x,0,p.hip.z).applyQuaternion(horizontal).add(anchor);
+      anchor.y+=(water(s,offset.x,offset.z)-anchor.y)*p.level;
+      anchor.y-=1-p.opacity;
+      base.compose(anchor,orientation,one);
+      if(p.impact>0)traces.splash(offset.x,offset.z,p.lost,p.impact);
+    }else if(afloat){
       // The body separates from the heeling deck and settles onto its own
       // patch of water. Letting it inherit the wreck transform drags it under.
       horizontal.setFromAxisAngle(up,-boat.heading);
@@ -664,8 +713,8 @@ function boardCrew(root){
       base.compose(anchor,orientation,one);
     }else base.copy(model);
     const {hip,bodyQ,head,headQ}=p;
-    const suit=role==='panel'?carrot:mint,hair=swimmer?0xffd533:surf?0x251c30:0x974725;
-    const skin=swimmer?0x965432:surf?0xc77b4e:0xe4a576;
+    const suit=role==='panel'?carrot:mint,hair=swimmer?0xf1c268:surf?0x251c30:0x974725;
+    const skin=swimmer?0xffcc9a:surf?0xc77b4e:0xe4a576;
     block(hip,bodyQ,0,.264,0,.416,.489,surf?.224:.28,suit);
     block(head,headQ,0,0,0,.244,.233,.235,skin);
     block(head,headQ,0,.106,.009,.261,.09,.25,hair);
@@ -673,7 +722,7 @@ function boardCrew(root){
       block(hip,bodyQ,0,.018,0,.347,.163,.235,navy);
       block(hip,bodyQ,0,.158,0,.421,.052,surf?.231:.291,ink);
       block(head,headQ,0,.048,.105,.25,.152,.057,hair);
-      if(swimmer)block(head,headQ,0,.026,-.119,.251,.063,.027,ink);
+      if(swimmer)block(head,headQ,0,.026,0,.264,.061,.257,0xffd536);
       else block(head,headQ,-.059,.06,-.116,.11,.061,.039,hair);
       if(surf){
         block(head,headQ,0,.075,0,.269,.031,.259,gold);
@@ -701,10 +750,11 @@ function boardCrew(root){
   return {
     begin(){pixels.count=0;pixels.visible=false},
     put(s,b,model,detail,sinking,time){
-      const raw=b.rigOrPaddle||0;
-      const pose={...b,id:b.ship,t:s.tick?s.tick/60:time,
+      const raw=b.rigOrPaddle||0,tick=b.tick??s.tick;
+      const pose={...b,id:b.ship,heading:b.heading||0,tick,t:tick?tick/60:time,
         brace:b.brace??(b.braced?1:0),stroke:b.stroke??(raw?(raw&127)/127:-1),
         strokeSide:b.strokeSide??(raw&128?1:-1),paddleDir:b.paddleDir??(b.throttle<0?-1:1)};
+      if(b.ship==='swim')return racer(pose,model,detail,sinking);
       draw(s,pose,model,b.ship,detail,sinking);
       if(b.ship==='panel')draw(s,pose,model,'swimmer',detail,sinking);
     },
@@ -779,12 +829,15 @@ export function remoteFleet(scene){
       for(const hit of contacts)traces.impact(hit);
     },
     put(b,y,near,distance,sinking=0){
-      const h=SHIPS[b.ship];
-      if(!h||!stations[b.ship]&&!isBoard(b.ship))return;
-      if(!add(b.ship,near,b.x,y,b.z,b.pitch||0,b.heading||0,(b.roll||0)+sinking*1.33,b))return;
+      const h=SHIPS[b.ship],swim=b.ship==='swim';
+      if(!h||!stations[b.ship]&&!isRider(b.ship))return;
+      if(swim){
+        transform.position.set(b.x,y,b.z);
+        transform.rotation.set(b.pitch||0,-(b.heading||0),b.roll||0,'YXZ');transform.updateMatrix();
+      }else if(!add(b.ship,near,b.x,y,b.z,b.pitch||0,b.heading||0,(b.roll||0)+sinking*1.33,b))return;
       if(near)nearby++;else far++;
-      if(isBoard(b.ship)){
-        riders??=boardCrew(root);
+      if(isRider(b.ship)){
+        riders??=boardCrew(root,traces);
         riders.put(state,b,transform.matrix,near,sinking,time);
       }
       if(distance<185)traces.wake(b,h,near);

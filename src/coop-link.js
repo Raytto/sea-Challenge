@@ -100,6 +100,11 @@ export function linkSea(hooks){
       ready=true;joined=true;connecting=false;lostAt=0;attempt=0;restoreId='';
       seq=m.ack||0;serverTick=m.world?.tick||0;event=m.roomEventSeq||0;held=0;
       clearTimeout(watchdog);persist();
+      if(status.localSolo&&m.self){
+        // A one-seat launch is a capability, not a live session. No heartbeats,
+        // input deltas or reconnect timers survive this handoff.
+        saved.handoff=m;saved.rules=rules;persist();stop(false);
+      }
       hooks.baseline(m,recovery);
       if(recovery)hooks.link(null);
       return;
@@ -196,8 +201,27 @@ export function linkSea(hooks){
     get serverTick(){return serverTick},get rtt(){return rtt},get lastHeard(){return lastHeard},
     baseline(){if(ready)send({type:'RequestBaseline'})},
     mark(id){if(ready&&status?.state==='RUNNING')send({type:'SupplyPing',phaseEpoch:status.phaseEpoch,lifeId:status.lifeId,id})},
+    suspendSolo(progress){
+      if(!saved?.handoff||saved.finished)return;
+      saved.progress=progress;save(saved);
+    },
+    async restoreSolo(record){
+      stop(false);status=record.handoff.status;saved=record;epoch=record.epoch;joined=true;
+      if(record.rules!==rules&&!record.finished&&!record.proof)
+        throw fail('RULES_MISMATCH','规则已更新，旧版单人航程已结束');
+    },
+    finishSolo(proof){
+      if(!saved?.handoff||!proof)return;
+      delete saved.progress;
+      saved.proof=proof;save(saved);
+    },
+    sealed(){
+      if(!saved)return;
+      saved.finished=true;delete saved.proof;delete saved.progress;
+      save(saved);
+    },
     steer(mask,tick){
-      if(!ready||held===mask||!['WAITING','RUNNING'].includes(status.state))return;
+      if(!ready||status.localTrial||status.localSolo||held===mask||!['WAITING','RUNNING'].includes(status.state))return;
       if(send(inputBytes(status.phaseEpoch,status.lifeId,seq+1,mask,tick,serverTick,event))){
         held=mask;return ++seq;
       }

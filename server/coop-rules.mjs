@@ -6,7 +6,7 @@ import {rules} from './rules.mjs';
 export const modules=[
   'src/coop-physics.js','src/coop-contact.js','src/coop-wire.js',
   'server/coop-lobby.mjs','server/coop-net.mjs','server/coop-store.mjs',
-  'server/coop-store-worker.mjs','coop-server.mjs'
+  'server/coop-store-worker.mjs','server/coop-solo.mjs','server/coop-solo-worker.mjs','coop-server.mjs'
 ];
 const hash=createHash('sha256').update('v1:'+rules);
 for(const name of modules)hash.update(name+'\0').update(readFileSync(new URL('../'+name,import.meta.url)));

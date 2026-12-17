@@ -14,25 +14,46 @@ function thunderbolt(scene){
   const group=new T.Group();scene.add(group);
   const material=new T.MeshBasicMaterial({color:0xd6f5ff,transparent:true,fog:false,blending:T.AdditiveBlending,depthWrite:false});
   const light=new T.MeshBasicMaterial({color:0x669dfe,transparent:true,fog:false,blending:T.AdditiveBlending,depthWrite:false});
+  // Two persistent triangle buffers cover the trunk, branches and glow.
+  // Never allocate/dispose dozens of TubeGeometry meshes on the flash frame.
+  function streak(capacity,mat){
+    const g=new T.BufferGeometry(),v=new T.BufferAttribute(new Float32Array(capacity*36),3);
+    v.setUsage(T.DynamicDrawUsage);g.setAttribute('position',v);
+    const mesh=new T.Mesh(g,mat);mesh.frustumCulled=false;group.add(mesh);
+    let p=0;
+    mat.side=T.DoubleSide;mat.forceSinglePass=true;
+    const strip=(x,y,z,X,Y,Z,w,u)=>{
+      v.setXYZ(p++,x-w,y,z-u);v.setXYZ(p++,x+w,y,z+u);v.setXYZ(p++,X+w,Y,Z+u);
+      v.setXYZ(p++,x-w,y,z-u);v.setXYZ(p++,X+w,Y,Z+u);v.setXYZ(p++,X-w,Y,Z-u);
+    };
+    return {append(x,y,z,X,Y,Z,w){
+      strip(x,y,z,X,Y,Z,w,0);strip(x,y,z,X,Y,Z,0,w*.8);
+    },commit(){
+      g.setDrawRange(0,p);v.clearUpdateRanges();v.addUpdateRange(0,3*p);v.needsUpdate=true;p=0;
+    }};
+  }
+  const arc=streak(1000,material),halo=streak(62,light);
   function branch(x,y,z,len,width,dir,n){
-    const pts=[new T.Vector3(x,y,z)];let drift=dir;
+    let drift=dir;
     for(let i=1;i<=n;i++){
+      const x0=x,y0=y,z0=z;
       drift=drift*.81+.19*dir+(r()-.5)*.34;
       x+=len/n*(drift+(r()-.5)*1.4);
       z+=len/n*(r()-.5)*.47;y-=len/n*(.58+r()*.77);
-      pts.push(new T.Vector3(x,y,z));
-      if(width>.4&&i>3&&i<n-3&&r()<.16)branch(x,y,z,len*(.08+r()*.28),.15,(r()>.5?1:-1)*(.34+r()*.65),15);
+      arc.append(x0,y0,z0,x,y,z,width);
+      if(width>.4){
+        halo.append(x0,y0,z0,x,y,z,width*4.1);
+        if(i>3&&i<n-3&&r()<.16)branch(x,y,z,len*(.08+r()*.28),.15,(r()>.5?1:-1)*(.34+r()*.65),15);
+      }
     }
-    const curve=new T.CatmullRomCurve3(pts);
-    group.add(new T.Mesh(new T.TubeGeometry(curve,n*2,width,4,false),material));
-    if(width>.4)group.add(new T.Mesh(new T.TubeGeometry(curve,n*2,width*5.4,5,false),light));
   }
+  group.visible=false;
   return {generate(x,z,size=1){
-      for(const mesh of group.children)mesh.geometry.dispose();
-      group.clear();group.scale.setScalar(size);group.position.set(x,0,z);
+      group.scale.setScalar(size);group.position.set(x,0,z);
       branch(0,254,0,278,.63,r()*.22-.1,62);
+      arc.commit();halo.commit();
     },sync(f){
-      group.visible=f>.07;material.opacity=min(1.,f*1.85);light.opacity=.21*f;
+      group.visible=f>.07;material.opacity=min(1.,f*1.73);light.opacity=.18*f;
     }};
 }
 
@@ -79,8 +100,8 @@ function surfMist(scene,small){
     g.setAttribute(key,new T.BufferAttribute(data,k).setUsage(T.DynamicDrawUsage));
   const mat=new T.ShaderMaterial({uniforms:ua,transparent:true,depthWrite:false,toneMapped:false,
     vertexShader:`attribute float aSize,aAlpha;varying float opacity;uniform float pix;
-      void main(){vec4 v=modelViewMatrix*vec4(position,1.);opacity=aAlpha;
-      gl_Position=projectionMatrix*v;gl_PointSize=clamp(pix*aSize/max(.05,-v.z),1.,210.);}`,
+      void main(){vec4 v=modelViewMatrix*vec4(position,1.);opacity=aAlpha*smoothstep(.08,.86,-v.z);
+      gl_Position=projectionMatrix*v;gl_PointSize=clamp(pix*aSize/max(.05,-v.z),1.,102.);}`,
     fragmentShader:`uniform sampler2D smoke;uniform float drowned,burst;varying float opacity;
       void main(){
         vec4 a=texture2D(smoke,gl_PointCoord);
@@ -100,7 +121,7 @@ function surfMist(scene,small){
     if(previous!==s){life.fill(0);impact=-1;oldRoll=-1;oldStrike=-1;oldDeath=0;previous=s}
     ua.pix.value=px;ua.drowned.value=dive;ua.burst.value=flash;
     const power=min(1,abs(s.speed)/h.maxSpeed),fx=sin(s.heading),fz=-cos(s.heading);
-    const under=dive>.02;
+    const under=dive>.02,smallCraft=s.stance!==undefined||s.id==='kayak';
     if(dt>0){
       if(death>1.83&&oldDeath<=1.83){
         for(let i=0;i<(small?156:315);i++){
@@ -110,7 +131,7 @@ function surfMist(scene,small){
       }
       const boom=(s.event&&impact!==s.event.tick)||(!oldDeath&&death>0);
       oldDeath=death;impact=s.event?.tick??-1;
-      const m=under?Math.ceil(125*dt):(boom?(small?145:330):Math.round((s.dead?35:power*280+s.hit*330)*dt));
+      const m=under?Math.ceil(92*dt):(boom?(small?145:330):Math.round((s.dead?35:power*(smallCraft?83:220)+s.hit*290)*dt));
       for(let j=0;j<m;j++){
         if(under){
           birth(cam.position.x+(r()-.5)*12,cam.position.y-5*r(),cam.position.z+(r()-.5)*12,-.25,1+r()*3,.2,.026+r()*.13,2.3);
@@ -121,7 +142,7 @@ function surfMist(scene,small){
         const spray=(boom?.5+s.intensity*1.4:.19+power*.65+s.hit*.7);
         const v=side*spray*(1+r()*5);
         birth(x,water(s,x,z)+.08,z,-fz*v+fx*s.speed*.32,r()*7.2*spray+1,fx*v+fz*s.speed*.32,
-          (.05+Math.pow(r(),3)*.63)*spray,.22+r()*.88);
+          (.037+Math.pow(r(),3)*.55)*spray*(smallCraft?.42:.9),.22+r()*.88);
       }
       const lip=s.breaker;
       if(!under&&lip&&lip.tick!==oldRoll&&s.tick-lip.tick<15){
@@ -168,7 +189,7 @@ function surfMist(scene,small){
       }
     }
     for(let i=0;i<count;i++){
-      if(!life[i]||(age[i]+=dt)>=life[i]){alpha[i]=0;continue}
+      if(!life[i]||(age[i]+=dt)>=life[i]){life[i]=0;alpha[i]=0;continue}
       const k=i*3;
       pos[k]+=vel[k]*dt;pos[k+1]+=vel[k+1]*dt;pos[k+2]+=vel[k+2]*dt;
       if(!under)vel[k+1]-=dt*10;
@@ -182,7 +203,7 @@ export function createWeather(scene,small){
   const rain=rainLines(scene,small?3400:6700),mist=surfMist(scene,small),bolt=thunderbolt(scene),kraken=oldOnes(scene);
   let countdown=2.8,elapsed=10,dir=new T.Vector3(),found=false;
   const sight=new T.Vector3();
-  return {layer:kraken.layer,paint:kraken.paint,reset(){countdown=2.25;found=false;elapsed=10},tick(s,h,cam,dt,t,dive,death,px,quiet,hidden){
+  return {layer:kraken.layer,paint:kraken.paint,prime(){countdown=0},reset(){countdown=2.25;found=false;elapsed=10},tick(s,h,cam,dt,t,dive,death,px,quiet,hidden){
     elapsed+=dt;countdown-=dt;
     const creatures=hidden?[]:s.monsters;
     const shade=creatures.find(m=>m.distant&&!m.retiring);
@@ -194,7 +215,7 @@ export function createWeather(scene,small){
       const pan=Math.atan2(sight.x,-sight.z);
       const bearing=lit?Math.atan2(creature.x-cam.position.x,cam.position.z-creature.z):pan;
       found ||= !!lit;
-      const angle=bearing+(lit?-.31:(r()-.5)*1.36);
+      const angle=bearing+(lit?-.39:(r()-.5)*1.36);
       const d=lit?max(428,creature.distance+82):366;
       dir.set(sin(angle),.43,-cos(angle)).normalize();
       bolt.generate(cam.position.x+dir.x*d*1.09,cam.position.z+dir.z*d*1.09,min(7.8,d/385));

@@ -1,7 +1,7 @@
 // Procedural stereo sea ambience. Audio starts on a deliberate user gesture.
 export function createSound(){
   let ctx,mix,sub,rumble,hiss,rain,hull,motor,osc=[],noise,enabled=true;
-  let lastHit=-1,stroke=false,wasDead=false,groan=false;
+  let lastHit=-1,stroke=false,lastDrop=-1,wasDead=false,groan=false;
   let lastRig=0,lastCabin=0,gunTrack,ingress,flutter,timber=0;
   const change=(p,value,smooth=.12)=>p.setTargetAtTime(value,ctx.currentTime,smooth);
   function amp(dest,volume){
@@ -146,12 +146,17 @@ export function createSound(){
       swell(118,heavy?3.1:1.,1.92);swell(1560,heavy?.84:.41,1.39,.05);
       if(heavy&&pulse.hit&&s.strike?.tick===pulse.tick&&s.strike.force>.55)crunch();
     }
-    if(s.stroke>.045&&!stroke){
-      if(s.id==='surf'||s.id==='panel'){
+    if(s.id==='panel'&&s.lostAt>=0&&lastDrop!==s.lostAt&&s.tick>=s.lostAt+62){
+      lastDrop=s.lostAt;
+      if(s.tick-s.lostAt<85){swell(2350,.45,.39,.01,'bandpass');swell(436,.88,.67)}
+    }
+    const pulling=s.id==='swim'?s.stroke>=0&&s.stroke% .5<.19:s.stroke>.045;
+    if(pulling&&!stroke){
+      if(s.id==='surf'||s.id==='panel'||s.id==='swim'){
         swell(1800,.14,.32,.02,'bandpass');swell(510,.26,.36);
       }else{swell(1160,.28,.61,.03,'bandpass');swell(348,.61,.55)}
     }
-    stroke=s.stroke>.045;
+    stroke=pulling;
     if(s.rig){
       let count=0;
       for(const e of s.rig.events){
@@ -179,7 +184,7 @@ export function createSound(){
   }
   return {unlock,sync,
     collision(loss){tone(168,41,.12+.28*Math.min(1,loss*4),.48);swell(237,.87,.91);swell(1190,.24,.37,.058)},
-    reset(){lastHit=lastRoll=lastStrike=-1;threat=0;lastRig=lastCabin=timber=0;stroke=wasDead=groan=false},
+    reset(){lastDrop=lastHit=lastRoll=lastStrike=-1;threat=0;lastRig=lastCabin=timber=0;stroke=wasDead=groan=false},
     click(){unlock();tone(713,361,.059,.125);swell(2700,.054,.088,0,'bandpass',.005)},
     start(){unlock();tone(147,128,.09,.62);tone(293,263,.04,.64,.19)},
     toggle(){enabled=!enabled;if(enabled)unlock();if(ctx)change(mix.gain,enabled?.6:0,.065);return enabled},

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07151e">
 <meta name="pp-agent-view" content="web">
-<meta name="description" content="驾战船、乘游艇、划木筏、开快艇，或用门楣板和冲浪板迎战深海巨浪，躲避克苏鲁的触须。">
+<meta name="description" content="驾战船、乘游艇、划木筏、开快艇，或选 ROSE 版、冲浪板和自由泳迎战深海巨浪，躲避克苏鲁的触须。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2308151f'/%3E%3Cpath d='M4 23 Q12 2 28 11 Q14 11 20 19L27 23Q18 26 15 22 Q6 26 4 23' fill='%23ff9757'/%3E%3C/svg%3E">
 <title>克苏鲁冲浪模拟器</title>
 <style>/*CSS*/</style>
@@ -20,6 +20,7 @@
 <symbol id="helm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v9m0 4v9M1 12h9m4 0h9M4 4l6.5 6.5m3 3L20 20M4 20l6.5-6.5m3-3L20 4"/></symbol>
 <symbol id="speakers" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13-1q4 4 0 8m3-11q6 7 0 14"/></symbol>
 <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m-6 0 6-6"/></symbol>
+<symbol id="tune" viewBox="0 0 24 24"><path d="M3 5h4m5 0h9M3 12h11m5 0h2M3 19h2m5 0h11"/><circle cx="9.5" cy="5" r="2.5"/><circle cx="16.5" cy="12" r="2.5"/><circle cx="7.5" cy="19" r="2.5"/></symbol>
 <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M9 9a3 3 0 1 1 5 2l-2 2v1m0 3v.1"/></symbol>
 <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.6" d="M8 5v14m8-14v14"/></symbol>
 <symbol id="return" viewBox="0 0 24 24"><path d="M4 12h17M11 5l-7 7 7 7"/></symbol>
@@ -43,7 +44,7 @@
       </svg>
       <div><h1>克苏鲁冲浪模拟器</h1><em>CTHULHU SURF SIMULATOR</em></div>
     </div>
-    <div class="release"><span>V1.1</span></div>
+    <div class="release"><span>V1.2</span></div>
     <div class="load-meter" role="progressbar" aria-label="加载海域" aria-valuemin="0" aria-valuemax="100"><div id="loadBar"></div></div>
     <div class="load-info"><span id="loading">唤醒深海</span><span id="percent">0%</span></div>
     <div class="credits">cover by GPT<br>design by PP</div>
@@ -91,10 +92,11 @@
     <div id="ranks" aria-live="polite"></div>
     <small id="syncError" class="warn" role="status" hidden>更新失败，暂时保留上次排名</small>
   </section>
-  <div class="credit">CTHULHU SURF SIMULATOR <b>／</b> V1.1</div>
+  <div class="credit">CTHULHU SURF SIMULATOR <b>／</b> V1.2</div>
 </div>
 <div id="tools" hidden>
   <button id="volume" class="circle" aria-label="声音" title="声音 M"><i data-icon="speakers"></i></button>
+  <button id="settings" class="circle" aria-label="镜头设置" title="镜头设置"><i data-icon="tune"></i></button>
   <button id="manual" class="circle" aria-label="驾驶指南" title="驾驶指南"><i data-icon="help"></i></button>
 </div>
 <div id="pick" class="full" hidden>
@@ -150,6 +152,7 @@
     <small id="targetSpeed"></small>
   </div>
   <div id="notices"></div>
+  <div id="roseSpeech" role="status" aria-live="polite" hidden></div>
   <div id="station">
     <div id="winches" hidden>
       <div id="wind"><svg aria-hidden="true" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="#caedfa78"/><path fill="#82edf6" d="M18 4 25 26 18 22 11 26Z" id="windNeedle"/></svg><span><b id="windSide"></b><small id="windSpeed"></small></span></div>

@@ -1,6 +1,38 @@
 import * as T from 'three';
-import {WAVE_GLSL,updateWaves,lipForce,lipHeight} from './sim.js';
-import {isBoard} from './catalog.js';
+import {WAVE_GLSL,updateWaves,lipForce,lipHeight,water} from './sim.js';
+import {isRider} from './catalog.js';
+
+const smooth=x=>{const k=Math.min(1,Math.max(0,x));return k*k*(3-2*k)};
+export const swimDepth=s=>1.60*smooth(s.stance||0);
+
+// The camera never changes height to dodge a crest. Instead bend a narrow
+// strip of water between eye and subject. Above water this clears the stern,
+// below it keeps a deep trough from cutting the view of the keel. At the
+// crossing both bounds converge on the same level and have zero slope.
+// tracked is undefined at the helm, null for the overhead spectator view.
+export function lensWater(s,eye,tracked,death=0,out={}){
+  const id=tracked===undefined?s.id:tracked?.ship;
+  const compact=isRider(id);
+  const depth=id==='swim'?swimDepth(tracked||s):0;
+  const level=s.y+(tracked?0:depth);
+  const side=eye.y-level,dist=Math.abs(side),sign=Math.sign(side);
+  const edge=compact?.65:1.92;
+  const gain=sign*smooth((dist-.17)/(edge-.17));
+  const tip=level+sign*Math.max(0,dist-edge);
+  const raw=water(s,eye.x,eye.z);
+  const open=tracked===null?0:1-smooth((death-1.57)/1.26);
+  const cap=tip+gain*Math.min(0,sign*(raw-tip));
+  out.waterY=raw+open*(cap-raw);
+  out.rawWaterY=raw;
+  out.eyeWaterDiff=eye.y-out.waterY;
+  out.dive=Math.max(0,-out.eyeWaterDiff);
+  out.pupil=Math.min(.83,Math.max(.18,Math.hypot(eye.x-s.x,eye.z-s.z)*.062));
+  out.level=level;out.open=open;out.compact=compact;
+  out.start=level-gain*(compact?.057:.23);
+  out.tip=tip;out.gain=gain;
+  out.swimmer=id==='swim';out.depth=depth;out.heading=tracked?.heading??s.heading;
+  return out;
+}
 
 // The same periodic spectrum drives the tiny glitter normals and the foam cells.
 // Neither normal maps nor light positions are baked into the moving wave train.
@@ -42,9 +74,10 @@ uniform vec4 vessel; // x,z,bearing,speed
 uniform vec4 shape; // beam,length,alive,sea level intensity
 uniform vec3 flareDir;
 uniform float clockT, flash, dive;
+uniform vec3 port; // signed lens height, waterline band, swimmer depth or -1
 ${typeof __ONLINE__!=='undefined'&&__ONLINE__?'uniform float trialNight;':''}
 uniform vec2 drift;
-const vec3 foglight=vec3(.28,.40,.49);
+const vec3 foglight=vec3(.124,.206,.262);
 vec3 sky(vec3 dir, float rough){
   float a=atan(dir.x,-dir.z)*.159154943+0.567 + .025*sin(clockT*.028);
   float h=asin(clamp(dir.y,-1.,1.))*.61;
@@ -53,18 +86,19 @@ vec3 sky(vec3 dir, float rough){
   vec3 dome=texture2D(clouds,tc,rough).rgb;
   float seam=smoothstep(.0,.05,min(tc.x,1.-tc.x));
   if(seam<1.)dome=mix(texture2D(clouds,vec2(fract(a+.625),tc.y),rough).rgb*.67,dome,seam);
-  dome*=vec3(1.05,1.12,1.16)*mix(1.0,.78,shape.w);
+  dome*=vec3(.52,.656,.768)*mix(.94,.64,shape.w);
+  dome*=.84+.16*smoothstep(.03,.25,dir.y);
   float air=exp(-max(0.,dir.y)*14.);
   dome=mix(dome,foglight,air*.9);
   float storm=clamp(dot(dir,flareDir),0.,1.);
-  dome+=vec3(.49,.67,.87)*flash*(.14+.65*pow(storm,7.)+.62*pow(storm,40.));
+  dome+=vec3(.49,.69,.92)*flash*(.095+.71*pow(storm,7.)+.72*pow(storm,40.));
   ${typeof __ONLINE__!=='undefined'&&__ONLINE__?`
   if(trialNight>.001){
     vec3 moon=normalize(vec3(.36,.26,-1.));
     float separation=length(dir-moon);
     float disk=1.-smoothstep(.031,.034+rough*.036,separation);
     float veil=clamp(.85+dome.b*.32-dome.r*.58,.47,1.);
-    vec3 midnight=dome*vec3(.27,.42,.66)+air*vec3(.034,.099,.136);
+    vec3 midnight=dome*vec3(.47,.59,.79)+air*vec3(.018,.045,.084);
     midnight+=veil*(vec3(.67,.86,.98)*disk+vec3(.26,.46,.59)*exp(-separation*9.));
     dome=mix(dome,midnight,trialNight);
   }`:''}
@@ -81,7 +115,16 @@ vec3 waterFog(vec3 dir){
   float fleck=texture2D(ripples,lens*vec2(1.63,.14)-vec2(.048,.021)*clockT,2.).b;
   float light=smoothstep(.44,.84,.71*shaft+.29*fleck);
   c+=vec3(.069,.24,.31)*light*smoothstep(-.57,.52,dir.y)*(.37+.83*halo);
-  return c*exp(-.038*dive);
+  return c*exp(-.026*min(dive,42.));
+}
+// Evaluate air and water per ray. The little meniscus spans the near clip
+// plane, including the narrow strip with no surface triangles in front.
+float wetRay(vec3 ray){
+  if(abs(port.x)>port.y*1.1)return step(port.x,0.);
+  float u=dot(ray.xz,vec2(17.1,-8.5));
+  float shift=texture2D(ripples,vec2(u*.138+clockT*.19,clockT*.104)).a-.5;
+  float ripple=.011*sin(u+clockT*2.1)+.0035*sin(u*2.35-clockT*3.2)+.017*shift;
+  return 1.-smoothstep(-.013,.014,ray.y+port.x/port.y+ripple);
 }
 `;
 
@@ -100,7 +143,7 @@ function seaMesh(n){
 
 const oceanVS = WAVE_GLSL + `
 uniform vec4 vessel, shape, contact;
-uniform vec3 framing;
+uniform vec3 framing, corridor;
 uniform float clockT;
 varying vec3 worldP;
 varying vec3 surf;
@@ -118,9 +161,7 @@ void main(){
   float simulated=contact.x+dot(position.xz,plane);
   s.x=mix(s.x,simulated,displacement);
   surf=vec3(mix(s.zw,plane,displacement),s.y);
-  // Cut a sightline only into the *back* of the crest between the
-  // camera and the stern. The camera never needs to jump up a wave.
-  // Beyond the hull the full, simulated wave wall stays intact.
+  // The same sightline as lensWater(), confined to the camera side.
   vec2 boom=cameraPosition.xz-vessel.xy;
   float boomLength=max(.01,length(boom));
   float k=dot(boom,position.xz)/(boomLength*boomLength);
@@ -128,13 +169,15 @@ void main(){
   float radius=shape.x*.63+shape.y*.20+.34;
   float ramp=smoothstep(.01,.54,k)*(1.-smoothstep(1.3,1.88,k));
   float gap=(1.-smoothstep(radius,radius*2.7+1.7,across))*ramp*framing.y;
-  float roof=mix(framing.x-.23,cameraPosition.y-1.92,clamp(k,.0,1.33));
-  if(framing.z>.5)roof=mix(framing.x-.057,cameraPosition.y-.65,clamp(k,.0,1.33));
-  float lower=smoothstep(-.25,.83,s.x-roof)*gap;
-  s.x=mix(s.x,min(s.x,roof),gap);
-  surf.xy=mix(surf.xy,boom*(cameraPosition.y-framing.x-(framing.z>.5?.593:1.69))/(boomLength*boomLength),lower);
+  float planeY=mix(corridor.x,corridor.y,clamp(k,.0,1.33));
+  float above=sign(corridor.z)*(s.x-planeY);
+  float limitY=planeY+corridor.z*min(0.,above);
+  float lower=mix(1.,smoothstep(-.25,.83,above),abs(corridor.z))*gap;
+  s.x=mix(s.x,limitY,gap);
+  surf.xy=mix(surf.xy,boom*(corridor.y-corridor.x)/(boomLength*boomLength),lower);
   surf.z*=1.-lower*.68;
   float detail = sin(dot(p,vec2(2.59,1.51))-clockT*4.6)*.045+sin(dot(p,vec2(-.95,3.76))-clockT*5.2)*.028;
+  detail*=1.-gap*(1.-abs(corridor.z));
   if(framing.z>.5)detail*=1.-.72*displacement;
   float dst=length(position.xz);
   float crestRuffle=(.51*sin(p.x*1.33+clockT*2.+sin(p.y*.71))+.45*cos(p.x*.73-p.y*.28)+.26*sin(p.y*1.12-clockT))*
@@ -172,10 +215,38 @@ void main(){
   vec2 ripple=((a.rg-.5)*.74+(b.gr-.5)*.54+(c.rg-.5)*.38)*(.42+shape.w*.52);
   vec3 normal=normalize(vec3(-surf.x,1.,-surf.y));
   normal=normalize(normal+vec3(ripple.x,.0,ripple.y));
-  if(dive>.02){
+  float wet=wetRay(-eye);
+  float edge=4.*wet*(1.-wet);
+  float opacity=smoothstep(.065,port.y*1.1,dst);
+  // Leave a window onto a swimmer's submerged stroke. Using a ray distance
+  // instead of an XZ decal keeps the hands in view even at shallow angles.
+  if(port.z>=0.){
+    vec3 body=vec3(vessel.x,framing.x-port.z,vessel.y)-cameraPosition;
+    float reach=length(cross(body,eye));
+    float windowRay=smoothstep(-1.24,.12,dot(body,-eye)-dst);
+    opacity*=1.-(.48+.31*smoothstep(.16,.80,port.z))*(1.-smoothstep(.41,1.58,reach))*windowRay;
+  }
+  if(!gl_FrontFacing){
     vec3 sub=waterFog(-eye);
-    vec3 underside=mix(sub,vec3(.38,.77,.84),(.1+f*.95)*max(0.,-eye.y));
-    gl_FragColor=vec4(mix(underside,sub,1.-exp(-dst*.036)),1.);
+    // Refraction through a rough water/air boundary compresses the sky
+    // into a light cone. Beyond that cone the surface reflects deep water.
+    float facing=clamp(-dot(normal,eye),0.,1.);
+    float opening=smoothstep(.654,.749,facing);
+    vec3 transmit=refract(-eye,-normal,1.333);
+    vec3 refracted=sky(normalize(transmit+vec3(0.,.005,0.)),1.25);
+    vec3 silver=mix(vec3(.031,.146,.194),vec3(.151,.368,.425),f);
+    vec3 water=mix(silver,refracted*vec3(.74,1.03,1.15)+vec3(.014,.126,.16),opening);
+    float lace=smoothstep(.61,.92,f+surf.z*.25+.17*wall);
+    water+=vec3(.12,.26,.30)*lace+vec3(.034,.14,.16)*pow(1.-abs(facing-.688),16.);
+    vec3 underside=mix(sub,water,exp(-.033*dst-.012*dive));
+    if(port.z<0.){
+      vec2 axis=vec2(sin(vessel.z),-cos(vessel.z));
+      vec2 dp=p-vessel.xy;
+      float beam=dot(dp,vec2(-axis.y,axis.x))/shape.x;
+      float hull=length(vec2(beam,dot(dp,axis)/shape.y));
+      opacity*=1.-.53*opening*(1.-smoothstep(.35,.72,hull))*exp(-.02*dst);
+    }
+    gl_FragColor=vec4(underside+edge*vec3(.045,.175,.192),opacity);
     return;
   }
   vec3 ray=reflect(-eye,normal);
@@ -227,15 +298,18 @@ void main(){
   float threads=(1.-smoothstep(.022,.09,abs(a.b*.6+b.a*.4-.48)))*spume;
   cap=clamp(cap+.33*threads+wash*.18,0.,1.);
   vec3 foam=vec3(.58,.72,.78)*(.34+.89*f)*(.5+.6*lit+.44*flash);
-  vec3 color=mix(base,foam,cap);
-  float haze=1.-exp(-max(.0,dst-19.)*(.00151+.00185*shape.w));
+  float darkness=(1.-smoothstep(.07,.74,flash));
+  base*=1.-vec3(.25,.19,.115)*darkness;
+  vec3 color=mix(base,foam*(1.-darkness*.125),cap);
+  float haze=1.-exp(-max(.0,dst-19.)*(.0013+.00192*shape.w+.00235*darkness));
   color=mix(color,foglight+flash*vec3(.27,.34,.48),haze);
   ${typeof __ONLINE__!=='undefined'&&__ONLINE__?`
   if(trialNight>.001){
     vec3 silver=vec3(.32,.6,.86)*shine;
     color=mix(color,color*vec3(.44,.73,.89)+silver+vec3(.005,.017,.031),trialNight);
   }`:''}
-  gl_FragColor=vec4(color,1.);
+  if(wet>.001)color=mix(color,waterFog(-eye),wet)+edge*vec3(.045,.175,.192);
+  gl_FragColor=vec4(color,opacity);
 }
 `;
 
@@ -298,7 +372,7 @@ void main(){
   float channel=(1.-smoothstep(r0,r0*2.7+1.7,across))*smoothstep(-.15,.48,k)*(1.-smoothstep(1.25,1.92,k));
   float roof=mix(framing.x-.32,cameraPosition.y-2.08,clamp(k,0.,1.3));
   if(framing.z>.5)roof=mix(framing.x-.11,cameraPosition.y-.85,clamp(k,0.,1.3));
-  y=mix(y,min(y,roof),channel);
+  y=mix(y,min(y,roof),channel*framing.y);
   worldP=vec3(x,y,z);
   curl=vec4(u,smoothstep(.53,.62,v),s.x,s.z);
   gl_Position=projectionMatrix*viewMatrix*vec4(worldP,1.);
@@ -310,6 +384,8 @@ void main(){
   if(curl.z<.022)discard;
   vec3 eye=cameraPosition-worldP;
   float dist=length(eye);eye=normalize(eye);
+  float wet=wetRay(-eye);
+  if(wet>.999)discard;
   float u=curl.x,t=clockT;
   vec2 q=vec2(worldP.x-.08*worldP.z,worldP.y*.85-.47*worldP.z-14.*u);
   vec4 a=texture2D(ripples,q*vec2(.026,.021)+vec2(.006,.068)*t);
@@ -330,11 +406,15 @@ void main(){
   vec3 col=mix(water,foamCol,foam)*light;
   col+=vec3(.046,.092,.10)*lace*(.26+.93*leading);
   col+=vec3(.15,.21,.22)*smoothstep(.45,.8,g.b)*fres;
-  col=mix(col,foglight+flash*vec3(.27,.34,.48),1.-exp(-max(0.,dist-19.)*(.00151+.00185*shape.w)));
+  float darkness=1.-smoothstep(.07,.74,flash);
+  col*=1.-(.24-.10*foam)*darkness;
+  col=mix(col,foglight+flash*vec3(.27,.34,.48),1.-exp(-max(0.,dist-19.)*(.0013+.00192*shape.w+.00235*darkness)));
+  if(wet>.001)col=mix(col,waterFog(-eye),wet);
   gl_FragColor=vec4(col,1.);
 }`;
 
 const lipVS=envelope+`
+uniform vec3 port;
 varying vec3 lip;
 varying float visibility;
 void main(){
@@ -350,7 +430,7 @@ void main(){
   P.z+=shape.y*.325;
   P.xz+=prevailing*extent*(v+.65*v*v);
   lip=vec3(x,v,c.z);
-  visibility=smoothstep(5.,21.,d)*(1.-smoothstep(245.,355.,d));
+  visibility=smoothstep(5.,21.,d)*(1.-smoothstep(245.,355.,d))*smoothstep(-port.y,port.y,port.x);
   gl_Position=projectionMatrix*viewMatrix*vec4(P,1.);
 }`;
 const lipFS=`
@@ -367,19 +447,62 @@ void main(){
   gl_FragColor=vec4(vec3(.61,.73,.8)*(.49+.45*b.b+.32*a.a+.46*flash),opacity*.93);
 }`;
 
+// A wrapping, world-anchored cloud gives the keel depth cues. The soft
+// boundary hides cell changes. No particles are updated by the CPU.
+function suspended(scene,u,small){
+  const n=small?204:432;
+  const positions=new Float32Array(3*n);
+  let seed=781;
+  for(let i=0;i<positions.length;i++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    positions[i]=seed/4294967296*19;
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.BufferAttribute(positions,3));
+  const points=new T.Points(geometry,new T.ShaderMaterial({
+    uniforms:u,transparent:true,depthWrite:false,toneMapped:false,
+    vertexShader:`
+      uniform float clockT,dive;
+      uniform vec3 port;
+      varying float opacity;
+      void main(){
+        float seed=position.x+position.z*1.73;
+        vec3 drift=vec3(.055*clockT,.078*clockT+.09*sin(seed+clockT*.66),-.04*clockT);
+        vec3 p=mod(position+drift-cameraPosition,19.)-9.5;
+        float d=length(p);
+        opacity=(1.-smoothstep(5.2,9.45,d))*smoothstep(.24,.91,d);
+        opacity*=smoothstep(.06,.88,dive)*smoothstep(.0,.51,-port.x-p.y);
+        gl_Position=projectionMatrix*viewMatrix*vec4(cameraPosition+p,1.);
+        gl_PointSize=clamp((6.+3.5*sin(seed))/max(.1,d),1.2,3.7);
+      }`,
+    fragmentShader:`
+      varying float opacity;
+      void main(){
+        float a=1.-smoothstep(.05,.5,length(gl_PointCoord-.5));
+        gl_FragColor=vec4(.63,.9,.91,.57*a*opacity);
+      }`
+  }));
+  points.name='suspended plankton';points.frustumCulled=false;
+  points.visible=false;points.renderOrder=4;
+  scene.add(points);
+  return points;
+}
+
 export function createOcean(scene,clouds,state,small,layer){
   const u={
     ...layer,prevailing:{value:new T.Vector2()},
     ripples:{value:capillaryTexture()}, clouds:{value:clouds},
     clockT:{value:0},flash:{value:0},dive:{value:0},
+    corridor:{value:new T.Vector3()},port:{value:new T.Vector3(1,.22,-1)},
     vessel:{value:new T.Vector4()},shape:{value:new T.Vector4()},flareDir:{value:new T.Vector3()},
     drift:{value:new T.Vector2()},framing:{value:new T.Vector3()},contact:{value:new T.Vector4()}
   };
   if(typeof __ONLINE__!=='undefined'&&__ONLINE__)u.trialNight={value:0};
   updateWaves(u,state);
+  const plankton=suspended(scene,u,small);
   const sea=new T.Mesh(seaMesh(small?174:282),new T.ShaderMaterial({
     uniforms:u,vertexShader:oceanVS,fragmentShader:oceanFS,side:T.DoubleSide,
-    toneMapped:false
+    toneMapped:false,forceSinglePass:true
   }));
   sea.frustumCulled=false;sea.renderOrder=0;
   const skyMesh=new T.Mesh(new T.SphereGeometry(1310,44,26),new T.ShaderMaterial({
@@ -391,7 +514,7 @@ export function createOcean(scene,clouds,state,small,layer){
       uniform float veil;
       varying vec3 direction;
       vec4 titan(vec2 uv){
-        vec2 px=vec2(.568,.85)*(.00144*veil*viewport.y)/viewport;
+        vec2 px=vec2(.72,.90)*(.00127*veil*viewport.y)/viewport;
         vec4 s=.24*texture2D(behemoth,uv);
         s+=.12*(texture2D(behemoth,uv+px)+texture2D(behemoth,uv-px)
           +texture2D(behemoth,uv+vec2(px.x,-px.y))+texture2D(behemoth,uv+vec2(-px.x,px.y)));
@@ -399,9 +522,30 @@ export function createOcean(scene,clouds,state,small,layer){
           +texture2D(behemoth,uv+vec2(0.,2.22*px.y))+texture2D(behemoth,uv-vec2(0.,2.22*px.y)));
         return s;
       }
+      // Integrate moving cloud banks at several distances along a sky ray.
+      // Their bases shear horizontally while the vapour billows vertically.
+      float cloudPass(vec3 d,float broad){
+        if(d.y<.045||d.y>.82)return 0.;
+        vec2 drift=vec2(.0125,.003)*clockT;
+        float transmission=1.;
+        for(int i=0;i<5;i++){
+          float z=.65+.215*float(i);
+          vec3 q=vec3(cameraPosition.x*.00067,0.,cameraPosition.z*.00067)+d*z;
+          vec2 uv=vec2(q.x-.37*q.z,q.z*.37+q.y*1.51)+drift;
+          vec4 cell=texture2D(ripples,uv+vec2(.029,-.035)*broad);
+          float altitude=q.y+.094*(cell.a-.5)+.035*(cell.b-.5);
+          float base=.29+.04*sin(q.x*6.+q.z*3.);
+          float band=smoothstep(base-.088,base+.084,altitude)*(1.-smoothstep(.63,.84,altitude));
+          float lower=.56*(1.-smoothstep(.005,.058,abs(altitude-.156-.041*sin(q.x*3.+z))));
+          float tuft=smoothstep(.32,.77,.54*cell.a+.31*cell.b+.15*broad);
+          transmission*=1.-tuft*(band*.67+lower*.54);
+        }
+        return 1.-transmission;
+      }
       void main(){
         vec3 d=normalize(direction);
-        if(dive>.02){gl_FragColor=vec4(waterFog(d),1.);return;}
+        float wet=wetRay(d);
+        if(wet>.999){gl_FragColor=vec4(waterFog(d),1.);return;}
         vec3 farSky=sky(d,0.);
         vec3 col=farSky;
         if(veil>0.){
@@ -413,19 +557,29 @@ export function createOcean(scene,clouds,state,small,layer){
           vec4 c=texture2D(ripples,p*vec2(3.86,9.5)+b.aa*.031+vec2(-.029,.007)*clockT);
           float vapor=.44*a.a+.29*b.a+.15*b.b+.12*c.b;
           float h=d.y+.19*(vapor-.48)+.031*(b.a-.46);
-          float bank=(1.-smoothstep(-.03,.165,h))*.76;
-          float cirrus=smoothstep(.316,.521,h+.156*(b.a-.46));
+          float cloud=cloudPass(d,vapor);
+          float bank=(1.-smoothstep(-.026,.136,h))*.75;
+          float cirrus=smoothstep(.372,.554,h+.101*(b.a-.46));
           float stratus=.34*(1.-smoothstep(.006,.086,abs(h-.192)))*smoothstep(.36,.73,b.a+.15*c.a);
-          float density=clamp(.09*veil+bank+stratus+cirrus*(.38+.75*vapor)+.08*(c.a-.4),.065,.95);
+          float density=clamp(.019*veil+bank+stratus*.65+cirrus*(.41+.75*vapor)+.053*(c.a-.38)+cloud*.63,.024,.995);
           vec4 deep=titan(gl_FragCoord.xy/viewport);
           // Samples partly outside the mesh already contain black coverage.
-          vec3 shadow=deep.rgb/max(.001,deep.a);
+          vec3 shadow=deep.rgb/max(.008,deep.a);
           float flare=pow(max(0.,dot(d,flareDir)),18.)*flash;
-          vec3 bankColor=mix(farSky,vec3(.22,.32,.40)+vec3(.35,.55,.67)*flare,bank*.43+stratus*.36);
+          vec3 cloudLight=vec3(.102,.163,.213)*(.57+.85*vapor)+vec3(.41,.56,.72)*flare;
+          vec3 bankColor=mix(farSky,cloudLight,min(.74,bank*.58+stratus*.30+cloud*.42));
           col=mix(farSky,shadow,deep.a);
-          col=mix(col,bankColor,density);
-          col+=(stratus+bank*.73+cirrus*.5)*(vapor-.42)*vec3(.10,.14,.17);
+          // The encoded optical depth separates clouds behind the face
+          // from streamers against the foreground. Keep a ragged ceiling.
+          float front=smoothstep(.59,.925,deep.a);
+          float roof=smoothstep(.362,.525,h*.55+.45*d.y);
+          float layer=density*(1.-front*.78*(1.-roof));
+          layer=max(layer,max(roof*.87,bank*.82));
+          col=mix(col,bankColor,layer*(1.-.18*flare));
+          col+=(stratus+bank*.47+cirrus*.58+cloud*.58)*(vapor-.47)*vec3(.047,.073,.086);
         }
+        if(port.z>=0.)wet=max(wet,1.-smoothstep(-.17,-.03,d.y));
+        if(wet>.001)col=mix(col,waterFog(d),wet)+wet*(1.-wet)*vec3(.158,.558,.625);
         gl_FragColor=vec4(col,1.);
       }
     `
@@ -443,24 +597,31 @@ export function createOcean(scene,clouds,state,small,layer){
     }));
     mesh.frustumCulled=false;mesh.renderOrder=2;scene.add(mesh);return {mesh,fold};
   });
-  return function update(s,hull,camera,clock,flash,dir,dive,death,night=0,spectating=false){
+  return function update(s,hull,camera,clock,flash,dir,dive,death,night=0,spectating=false,
+    view=lensWater(s,camera.position,spectating?null:undefined,death)){
     updateWaves(u,s);
     if(typeof __ONLINE__!=='undefined'&&__ONLINE__)u.trialNight.value=night;
     skyMesh.position.copy(camera.position);
     u.clockT.value=clock;u.flash.value=flash;u.dive.value=dive;u.flareDir.value.copy(dir);
-    u.vessel.value.set(s.x,s.z,s.heading,s.speed);
+    u.vessel.value.set(s.x,s.z,view.heading,s.speed);
     const planePitch=Math.max(-1.16,Math.min(1.16,Math.tan(s.pitch)));
-    const board=!spectating&&isBoard(s.id);
+    const board=!spectating&&view.compact;
     const planeHeel=Math.sin(s.roll)*Math.cos(s.pitch)*(board?.81:s.cabin?.knocked?.07:.47);
-    const support=Math.min(1,Math.max(board?.78:0,(s.intensity-.33)*2.2));
-    u.contact.value.set(board&&!s.tick?s.y:s._surface,planePitch,planeHeel,spectating?0:support*Math.max(0,1-death*.75));
-    u.framing.value.set(s.y,dive>.02||spectating?0:1,board?1:0);
+    const support=Math.min(1,Math.max(board?.78:0,(s.intensity-.33)*2.2))*(1-smooth(view.depth));
+    u.contact.value.set(board&&!s.tick?view.level:s._surface,planePitch,planeHeel,spectating?0:support*Math.max(0,1-death*.75));
+    u.framing.value.set(view.level,view.open,view.compact?1:0);
+    u.corridor.value.set(view.start,view.tip,view.gain);
+    u.port.value.set(view.eyeWaterDiff,view.pupil,view.swimmer?view.depth:-1);
+    plankton.visible=dive>.06;
+    // Opaque rendering above water keeps early depth rejection on the sky.
+    // Only pay for compositing when a surface actually crosses the subject.
+    sea.material.transparent=view.swimmer||view.eyeWaterDiff<view.pupil*1.2;
     u.drift.value.set(s.yawRate*.47/Math.max(3.5,Math.abs(s.speed)),(s._side||0)/Math.max(4,Math.abs(s.speed)));
     u.prevailing.value.set(-Math.sin(s.windHeading),Math.cos(s.windHeading));
     for(let i=0;i<2;i++){
       const w=i?s._pastWave:s._wave,{mesh,fold}=breakers[i];
       const z=(s._next+i)*264-s._scroll;
-      mesh.visible=!!w&&dive<=.02&&s.intensity>.15;
+      mesh.visible=!!w&&view.eyeWaterDiff>-view.pupil*1.1&&s.intensity>.15;
       fold.visible=mesh.visible&&s.intensity>.29&&Math.abs(z-s.z)<328;
       if(mesh.visible){
         const props=mesh.material.uniforms;
@@ -468,6 +629,7 @@ export function createOcean(scene,clouds,state,small,layer){
         props.curlSize.value=lipHeight(s,w);
       }
     }
-    u.shape.value.set(hull.beam,hull.length,spectating?0:Math.max(0,1-death*.72),s.intensity);
+    const wake=view.swimmer?.36*(1-Math.min(1,view.depth/.42)):1;
+    u.shape.value.set(hull.beam,hull.length,spectating?0:wake*Math.max(0,1-death*.72),s.intensity);
   }
 }

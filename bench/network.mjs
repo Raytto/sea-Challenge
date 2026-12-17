@@ -69,7 +69,8 @@ function trial(rtt,loss,fps,bias){
       return;
     }
     if(m.status?.state&&m.world){
-      if(m.type==='ResumeSnapshot'){
+      if(m.status.localTrial)return;
+      if(m.type==='ResumeSnapshot'&&blackout){
         restored=now-attempted;restoreBytes=Buffer.byteLength(JSON.stringify(m));
         assert.equal(m.status.seatId,1);assert.equal(m.status.roomId,room.roomId);
       }
@@ -79,7 +80,7 @@ function trial(rtt,loss,fps,bias){
     }
     if(!actor)return;
     actor.event(m);
-    if(m.type==='CollisionResolved'&&m.phaseEpoch===1){
+    if(m.type==='CollisionResolved'&&m.phaseEpoch===epoch&&actor.s.waiting){
       const own=m.ships.find(x=>x.seatId===1);
       hits.push(m.eventId);collision??=d(own,actor.s);
     }
@@ -114,8 +115,8 @@ function trial(rtt,loss,fps,bias){
     if(i%2===0){
       if(driver.connected)lobby.confirm(driver,driver.connectionEpoch,now);
       lobby.confirm(peer,peer.connectionEpoch,now);
-      if(now===1200)lobby.input(peer,{connectionEpoch:1,phaseEpoch:1,lifeId:1,seq:1,mask:9});
-      if(now===3500)lobby.input(peer,{connectionEpoch:1,phaseEpoch:1,lifeId:1,seq:2,mask:0});
+      if(now===1200)lobby.input(peer,{connectionEpoch:peer.connectionEpoch,phaseEpoch:room.phaseEpoch,lifeId:peer.seat.lifeId,seq:1,mask:9});
+      if(now===3500)lobby.input(peer,{connectionEpoch:peer.connectionEpoch,phaseEpoch:room.phaseEpoch,lifeId:peer.seat.lifeId,seq:2,mask:0});
       lobby.advance(now);if(i===14*120)storm();
     }
     while(down[0]?.time<=now)client(down.shift().msg);

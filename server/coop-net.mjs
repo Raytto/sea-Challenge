@@ -58,6 +58,18 @@ export class Replicator {
       this.push(s,{type:tag,status,world:null,roster:[],self:null},'baseline');
       this.observers.set(s,null);return;
     }
+    if(room.localTrial||room.localSolo){
+      // Only the owner gets a seed/seat handoff. A locked batch reduced
+      // to one pilot has no public trajectory for a queued viewer.
+      const seat=s.seat;
+      this.push(s,{type:tag,status,roomId:room.roomId,phaseEpoch:room.phaseEpoch,
+        roomEventSeq:room.roomEventSeq,rosterRevision:room.rosterRevision,
+        world:watch?null:publicWorld(room.world),roster:watch?[]:this.lobby.roster(room),ack:0,
+        self:watch?null:{seatId:seat.seatId,id:seat.ship,lifeId:seat.lifeId,tick:room.world.tick}},
+        watch?'watchBase':'baseline');
+      this.observers.set(s,room);
+      return;
+    }
     const mine=!watch&&s.seat&&!s.seat.result?s.seat:null;
     this.push(s,{type:tag,status,roomId:room.roomId,phaseEpoch:room.phaseEpoch,roster:this.lobby.roster(room),
       roomEventSeq:room.roomEventSeq,rosterRevision:room.rosterRevision,world:publicWorld(room.world),
@@ -76,13 +88,23 @@ export class Replicator {
       }
       return;
     }
-    const room=target,f=this.frame(room),kind=event.type;
+    const room=target,kind=event.type;
+    if(kind==='TrialMode'){
+      this.frames.delete(room);
+      const previous=room.seats.get(event.previous)?.session;
+      if(previous?.connected)this.baseline(previous,'ResumeSnapshot');
+      for(const viewer of this.viewers(room))this.baseline(viewer,'WatchBegin');
+      return;
+    }
+    if(room.localTrial)return;
     if(kind==='MatchStart'){
       // Old epoch has no authority over a new launch, including its late input.
-      this.frames.set(room,createFrame());
+      if(room.localSolo)this.frames.delete(room);
+      else this.frames.set(room,createFrame());
       for(const s of this.audience(room))this.baseline(s,'MatchStart');
       return;
     }
+    const f=this.frame(room);
     if(kind==='RosterBaseline'||kind==='RosterDelta'||kind==='Respawn'||kind==='RosterChanged'){
       f.queued=true;
       if(kind==='Respawn')f.fresh.add(event.seatId);

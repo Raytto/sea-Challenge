@@ -56,6 +56,19 @@
 #wind svg{width:34px;height:34px}#windNeedle{transform-origin:center}
 #winches small{font-size:11px}#winches kbd,.helm-actions kbd,#deckHelp kbd{display:inline-grid;place-items:center;min-width:23px;min-height:23px;font-size:13px;padding:3px 5px;background:#d6faff13;border-color:#d5f1fa91}
 #hud #specific{display:block;margin-top:4px;color:#b8ebe9}
+#hud.swimming #damage .outline,#hud.swimming #ballast i{display:none}
+#hud.swimming #damage{font-variant-numeric:tabular-nums}
+#hud.swimming #rideGauge{margin-bottom:0}
+#hud.swimming #balance{box-shadow:0 0 6px #85f2ee45}
+#hud.swimming #ballast>div:first-child:before{content:"";width:8px;height:8px;transform:translateY(-2px) rotate(45deg);border:solid currentColor;border-width:0 2px 2px 0}
+#hud.swimming #ballast.active>div:first-child:before{color:var(--ice)}
+#roseSpeech{--pin:50%;z-index:1;pointer-events:none;transform:translate(calc(-1 * var(--pin)),calc(-100% - 7px));
+  white-space:nowrap;border-radius:13px;padding:6px 12px;background:#fff2df;color:#182d3e;
+  font-size:14px;font-weight:700;line-height:1.35;text-shadow:none;filter:drop-shadow(0 2px 4px #03132199)}
+#roseSpeech:after{content:"";position:absolute;top:calc(100% - 1px);left:var(--pin);transform:translateX(-50%);
+  border:6px solid transparent;border-bottom:0;border-top:8px solid #fff2df}
+#roseSpeech.edge-left{--pin:20%}
+#roseSpeech.edge-right{--pin:80%}
 #specific:empty,#notices:empty{display:none!important}
 #notices{left:var(--edge);bottom:max(19vh,148px);font-size:14px;white-space:pre-line;color:#ffd5b1;line-height:2;border-left:2px solid var(--fire);padding:2px 20px 2px 12px;background:linear-gradient(90deg,#07131fba,transparent)}
 #deckHelp{font-size:13px;line-height:1.5;margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:#c4edf4}
@@ -192,11 +205,14 @@ kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px
  #challengeId,.free-tools{left:max(12px,env(safe-area-inset-left));top:max(11px,env(safe-area-inset-top))}
  #helmGuide{top:calc(max(11px,env(safe-area-inset-top)) + 26px);width:184px}
  .prediction,#bearing,#advice{font-size:11px}
+ #roseSpeech{font-size:12px;padding:4px 9px}
+ #hud.swimming #specific{font-size:10px}
  .compass{height:13px}
  #event{display:none}
  #notices{font-size:10px;padding:3px 5px;white-space:normal}
 }
 @media(max-width:650px){
+ #hud.swimming #ballast>div:first-child:before{display:none}
  #challengeId{gap:4px;align-items:flex-start;flex-direction:column}
  #journey{top:calc(max(11px,env(safe-area-inset-top)) + 28px)}
  #challengeId:not([hidden])~#helmGuide{top:calc(max(11px,env(safe-area-inset-top)) + 29px)}
@@ -206,6 +222,11 @@ kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px
  .free-tools button{font-size:10px;padding:6px}
 }
 @media(max-width:370px){.free-tools{left:7px;gap:3px}.free-tools button{padding-inline:5px}}
+@media(max-width:650px) and (max-height:425px){
+ /* The raised compass and advice share the space above the rider here. */
+ #roseSpeech:not(.edge-left){transform:translate(calc(-100% - 7px),-50%)}
+ #roseSpeech:not(.edge-left):after{top:50%;left:calc(100% - 1px);transform:translateY(-50%);border:6px solid transparent;border-right:0;border-left:8px solid #fff2df}
+}
 /* In narrow portrait layouts reserve the full bottom row for the two
    gauges. The winches stay above both gauges, including a new damage line. */
 @media(max-width:590px){

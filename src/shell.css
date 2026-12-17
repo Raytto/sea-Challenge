@@ -129,11 +129,11 @@ body[data-source=pad] #home,body[data-source=pad] button,body[data-source=pad] #
 .board header i{color:var(--fire);width:21px;height:21px}
 .board h2{flex:1;font-size:20px;letter-spacing:.1em}
 #boardKind,#vesselIndex{color:#abc0c9;font:12px var(--num);letter-spacing:.09em}
-.tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:stretch;gap:2px;margin:17px 0 11px;border-bottom:1px solid var(--hair)}
+.tabs{display:grid;grid-template-columns:1.27fr 1.27fr 1fr .84fr 1.24fr 1fr 1fr;align-items:stretch;gap:2px;margin:17px 0 11px;border-bottom:1px solid var(--hair)}
 .tabs button{min-width:0}
 @media(max-width:1240px){
   #tabs button,#boats button,#changeTabs button{font-size:11px}
-  .board #tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .board #tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
   #tabs svg{height:19px}
   .board #tabs button{padding:5px 0}
 }
@@ -171,7 +171,8 @@ body[data-source=pad] #home,body[data-source=pad] button,body[data-source=pad] #
 .overline{color:var(--fire);font:600 13px var(--cn);letter-spacing:.16em;margin-bottom:6px}
 #chart h2,#overlay h2,#result h2{font-size:clamp(23px,2vw,32px);letter-spacing:.05em}
 #boats{margin:13px 0 22px}
-#boats button{font-size:13px}
+#boats button{font-size:12px}
+@media(min-width:1081px) and (orientation:landscape){#chart{width:min(448px,39.5vw)}}
 #boats svg{height:33px}
 .shipTitle h3{font-size:22px;letter-spacing:.02em}
 #attributes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:15px 0}
@@ -262,3 +263,18 @@ input[type=range]{width:100%;accent-color:var(--fire);cursor:ew-resize;height:24
  #overlay:has(#continue) #panel p,#panel .twins,#overlay:has(#continue) #panel button{margin:0;min-height:30px;font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}
+#panel .axisToggle{display:flex;align-items:center;justify-content:space-between;width:100%;border-bottom:1px solid var(--hair);font-size:16px;padding:14px 4px}
+.axisToggle b{display:flex;align-items:center;gap:10px;color:#b3c4d1;font-size:14px;font-weight:500}
+.axisToggle b:after{content:"";width:41px;height:23px;border-radius:14px;background:radial-gradient(circle at 12px 50%,#ccdae4 7px,transparent 8px) #334855}
+.axisToggle[aria-checked=true] b{color:#a4e8e5}
+.axisToggle[aria-checked=true] b:after{background:radial-gradient(circle at 29px 50%,#cef9f5 7px,transparent 8px) #26686c}
+#panel .axisNote{color:#94aebd;font-size:13px}
+#panel .twins .action{margin-top:0}
+@media(max-width:1490px){
+  .board #tabs,#changeTabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .board #tabs button,#changeTabs button{padding:5px 1px;gap:2px}
+  #tabs svg,#changeTabs svg{height:20px}
+}
+@media(max-width:1080px),(orientation:portrait){#boats{grid-template-columns:repeat(4,minmax(0,1fr))}#boats button{padding-block:5px;gap:2px}}
+@media(min-width:1491px) and (max-width:1650px){.board #tabs button{font-size:11px}}
+@media(max-width:450px){#tools .circle{height:33px;width:33px}}

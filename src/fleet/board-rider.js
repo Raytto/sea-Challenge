@@ -1,6 +1,6 @@
 import {Quaternion,Vector3} from 'three';
 import {M,clamp,paint,sides} from './kit.js';
-import {boardPose} from './board-pose.js';
+import {boardPose,companionAge,companionSplash} from './board-pose.js';
 
 const ink=paint(0x102139,.65), navy=paint(0x1c3453,.54), blue=paint(0x275276,.48);
 const aqua=paint(0x23d4bf,.52,.04,.095), sea=paint(0x077884,.53), mint=paint(0x8affed,.38,.04,.13);
@@ -9,50 +9,40 @@ const tape=paint(0xfff4cb,.37,.14,.32), coral=paint(0xff494a,.46,.04,.1), lens=p
 const spray=paint(0xb8eced,.28,.02,.32);
 const skins={
   panel:[0xe4a576,0xb96c48,0x542922,0x974725,0xd77535],
-  swimmer:[0x965432,0x67372b,0x291d26,0x50302c,0x784438],
+  swimmer:[0xffcc9a,0xed9264,0xa36434,0xf1c268,0xffe8a1],
   surf:[0xc77b4e,0x95472e,0x1a1829,0x3b2840,0x674044]
 };
-for(const id in skins) skins[id]=skins[id].map(hex=>paint(hex,.62,.02));
+for(const id in skins) skins[id]=skins[id].map((hex,i)=>paint(hex,.62,.02,id==='swimmer'?[.34,.19,.11,.23,.24][i]:0));
 const up=new Vector3(0,1,0);
 
 // Pixel blocks retain sharp edges even at the closest orbit. All of the
 // coloured pixels on one moving bone bake down to one indexed mesh.
 function face(rider,role) {
   const [skin,shadow,root,hair,glint]=skins[role];
-  const h=rider.joint('head'), hat=role==='swimmer', sport=role==='surf';
+  const h=rider.joint('head'), buddy=role==='swimmer', sport=role==='surf';
   h.box(skin,[0,.005,0],[.229,.213,.209]);
   h.box(skin,[0,-.094,-.034],[.177,.059,.138]);
   h.box(shadow,[0,-.116,-.015],[.146,.025,.109]);
-  h.box(shadow,[0,-.067,-.108],[.077,.012,.012]);
+  h.box(buddy?red:shadow,[0,-.067,-.108],[.077,.012,.012]);
   h.box(skin,[0,-.031,-.114],[.032,.035,.033]);
   h.box(shadow,[0,-.047,-.117],[.033,.009,.022]);
   for(const k of sides) {
     h.box(shadow,[k*.116,-.024,.004],[.03,.052,.049]);
     h.box(skin,[k*.121,-.016,.001],[.029,.049,.034]);
     h.box(M.white,[k*.059,.001,-.108],[.05,.032,.011]);
-    h.box(root,[k*.053,.001,-.116],[.024,.035,.009]);
+    h.box(buddy?ink:root,[k*.053,.001,-.116],[.024,.035,.009]);
     h.box(tape,[k*.047,.011,-.123],[.009,.009,.006]);
     h.box(root,[k*.06,.034,-.113],[.058,.014,.012],0,[0,0,k*.123]);
     h.box(sport?mint:shadow,[k*.079,-.033,-.108],[.036,.011,.01]);
     h.box(root,[k*.109,.037,.04],[.031,.094,.138]);
     h.box(hair,[k*.118,.064,.046],[.03,.074,.122]);
     h.box(root,[k*.101,.039,-.07],[.028,.052,.039]);
-    if(hat) h.box(root,[k*.083,-.081,-.074],[.027,.051,.065]);
+    if(buddy) h.box(aqua,[k*.135,-.018,-.004],[.011,.024,.026]);
   }
   h.box(root,[0,.025,.091],[.222,.174,.074]);
   for(let i=0;i<6;i++) {
     const x=(i-2.5)*.039;
     h.box(i%2?hair:root,[x,-.022-(i%3)*.008,.122],[.04,.078,.033]);
-  }
-  if(hat) {
-    h.box(orange,[0,.099,.009],[.267,.082,.249]);
-    h.box(gold,[0,.139,.012],[.242,.075,.228]);
-    h.box(gold,[0,.176,.021],[.191,.037,.182]);
-    for(let i=-4;i<=4;i++) h.box(gold,[.028*i,.091,-.117],[.02,.053,.012]);
-    h.box(ink,[.026,.095,-.129],[.077,.049,.012]);
-    h.box(tape,[.026,.095,-.138],[.048,.019,.01]);
-    h.box(root,[0,-.104,-.095],[.151,.047,.032]);
-    return {h:h.node,locks:[]};
   }
   h.box(hair,[0,.112,.016],[.256,.089,.238]);
   h.box(hair,[.016,.153,.021],[.17,.049,.176]);
@@ -71,6 +61,21 @@ function face(rider,role) {
       h.box(mint,[k*.067,.103,-.171],[.046,.009,.006]);
     }
     h.box(ink,[0,.078,-.14],[.03,.023,.025]);
+  }
+  if(buddy) {
+    // Short sunlit fringe above a raised pair of swim goggles. Keep the
+    // lenses above the brows so both eyes read in the dark ocean lighting.
+    h.box(gold,[0,.078,.005],[.274,.031,.271]);
+    h.box(sea,[0,.088,-.135],[.208,.046,.027]);
+    for(const k of sides) {
+      h.box(mint,[k*.059,.089,-.143],[.091,.058,.019]);
+      h.box(lens,[k*.059,.085,-.154],[.071,.042,.012]);
+      h.box(tape,[k*.062,.096,-.161],[.046,.01,.005]);
+    }
+    for(let i=0;i<4;i++) {
+      h.box(i%2?hair:glint,[-.088+.053*i,.157+.013*i,-.063+.017*i],
+        [.054,.032,.118],0,[-.17,0,.104]);
+    }
   }
   const locks=[];
   for(const k of sides) {
@@ -176,6 +181,75 @@ function wash(rider,k) {
   return b.node;
 }
 
+function landingSpray(rider) {
+  const plume=rider.joint('companion splash'),rim=rider.joint('companion ripples');
+  for(let i=0;i<17;i++){
+    const angle=i*2*Math.PI/17,x=Math.sin(angle),z=Math.cos(angle);
+    const h=.17+.31*(.5+.5*Math.sin(18.42*i));
+    plume.rod(i%3?spray:M.white,[.18*x,0,.18*z],[.39*x,h*.67,.39*z],[.064,.018],4);
+    plume.box(spray,[.47*x,h,.47*z],[.028,.042,.03],0,[.41*x,.33*i,.41*z]);
+    rim.rod(spray,[.45*x,0,.45*z],[.45*x+.112*z,0,.45*z-.112*x],.017,4);
+  }
+  return p=>{
+    const age=clamp((p.lost-companionSplash+.086)/.551);
+    for(const b of [plume,rim]){
+      b.node.visible=p.impact>0;
+      b.node.position.set(p.hip.x,.018,p.hip.z);
+    }
+    plume.node.scale.set(.521+age,.994*p.impact,.521+age);
+    rim.node.scale.set(.612+age*1.9,p.impact,.612+age*1.9);
+  };
+}
+
+// Keep a thrown swimmer in the scene as one articulated figure. The wreck
+// integrator never needs to create fragments or replay a launch impulse.
+function looseCompanion(b) {
+  const root=b.node.parent,plume=landingSpray(b);
+  const horizontal=new Quaternion(),point=new Vector3();
+  let moving=false,opacity=1;
+  function fade(value) {
+    if(opacity===value)return;
+    opacity=value;
+    b.node.traverse(n=>{
+      if(!n.isMesh)return;
+      if(!n.material.alphaHash){
+        n.material.alphaHash=true;
+        n.material.needsUpdate=true;
+      }
+      n.material.opacity=value;
+    });
+  }
+  return {
+    recall() {
+      if(!moving)return;
+      root.add(b.node);
+      b.node.position.set(0,0,0);b.node.quaternion.identity();
+      b.node.visible=true;
+      moving=b.piece.free=b.node.userData.free=false;
+      fade(1);
+    },
+    show(s,p,water) {
+      plume(p);
+      if(p.lost<0)return;
+      moving=b.piece.free=b.node.userData.free=true;
+      b.node.visible=p.visible;
+      if(!p.visible) {
+        b.node.removeFromParent();
+        return;
+      }
+      if(b.node.parent!==root.parent)root.parent.add(b.node);
+      horizontal.setFromAxisAngle(up,-s.heading);
+      b.node.quaternion.copy(root.quaternion).slerp(horizontal,p.level);
+      b.node.position.copy(root.position);
+      if(p.level&&water){
+        point.set(p.hip.x,0,p.hip.z).applyQuaternion(horizontal).add(root.position);
+        b.node.position.y+=p.level*(water(point.x,point.z)-root.position.y);
+      }
+      fade(p.opacity);
+    }
+  };
+}
+
 // A continuous cord between the rear ankle cuff and the leash cup. Each
 // link shares its endpoints with its neighbours through the entire pop-up.
 function leash(rider) {
@@ -210,6 +284,7 @@ export function boardRider(book,role) {
   const body=torso(b,role),{h,locks}=face(b,role);
   const joints=sides.map(k=>extremities(b,k,role)),solve=boardPose(role);
   const foam=swimmer?null:sides.map(k=>wash(b,k));
+  const companion=swimmer?looseCompanion(b):null;
   const cord=role==='surf'?leash(b):null;
   const direction=new Vector3(),origin=new Vector3(),level=new Quaternion(),horizon=new Quaternion();
   function join(node,a,z){
@@ -219,9 +294,12 @@ export function boardRider(book,role) {
     node.quaternion.setFromUnitVectors(up,direction.normalize());
   }
   let elapsed=0;
-  book.tick.push((s,dt)=>{
-    if(b.piece.free&&!b.node.parent?.parent) return;
-    if(b.piece.free&&dt>0) {
+  book.tick.push((s,dt,water)=>{
+    const loose=swimmer&&companionAge(s)>=0;
+    if(!loose)companion?.recall();
+    if(loose)elapsed=s.dead?(s._aftermath??elapsed+dt):0;
+    else if(b.piece.free&&!b.node.parent?.parent) return;
+    else if(b.piece.free&&dt>0) {
       elapsed+=dt;
       // Let the body right itself in the moving debris frame. Keep the
       // original pose on the release frame, including during slow replay.
@@ -230,9 +308,11 @@ export function boardRider(book,role) {
       level.copy(b.node.parent.quaternion).invert();
       level.multiply(horizon.setFromAxisAngle(up,-(s.heading||0)));
       b.node.quaternion.slerp(level,f);
-    }
+    } else if(!b.piece.free)elapsed=0;
     const float=clamp(elapsed*1.53),t=(s.t||0)+elapsed;
     const pose=solve(s,float*float*(3-2*float),elapsed);
+    companion?.show(s,pose,water);
+    if(!pose.visible)return;
     body.position.copy(pose.hip);body.quaternion.copy(pose.bodyQ);
     h.position.copy(pose.head);h.quaternion.copy(pose.headQ);
     for(let i=0;i<locks.length;i++) {

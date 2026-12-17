@@ -124,7 +124,7 @@ export function scorePanel(ctx){
     set('crewShip','合作挑战　/　'+SHIPS[result.ship].name);
     set('crewReason',result.reason||'航程结束');
     set('survived',duration(result.survivalTicks));
-    const skill=result.ship==='surf'?'稳住重心':result.ship==='panel'?'抓牢板沿':'压舱';
+    const skill=result.ship==='swim'?'短潜':result.ship==='surf'?'稳住重心':result.ship==='panel'?'抓牢板沿':'压舱';
     set('crewStats','越过 '+result.waves+' 列浪　·　最大浪高 '+Number(result.largest).toFixed(1)+' m　·　完美'+skill+' '+result.perfect+' 次');
     set('globalRank',SHIPS[result.ship].name+' · 历史榜');
     set('globalList','正在读取…');set('globalPlace','');set('scope','全历史 ▾');

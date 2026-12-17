@@ -39,7 +39,7 @@ test('The splash is available before any large image or script on slow links',as
   assert.doesNotMatch(html,/深海挑战|SEA CHALLENGE/i);
   assert.match(early,/id="loadBar"/);
   assert.match(early,/id="percent"/);
-  assert.match(early,/V1\.1/);
+  assert.match(early,/V1\.2/);
   assert.match(early,/cover by GPT<br>design by PP/);
   assert.match(early,/载入风暴画面/);
   assert.match(early,/载入航行系统/);
