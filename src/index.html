@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07151e">
 <meta name="pp-agent-view" content="web">
-<meta name="description" content="驾驶三桅战船、私人游艇、独木筏或快艇，迎击深海巨浪，躲避克苏鲁的触须。">
+<meta name="description" content="驾战船、乘游艇、划木筏、开快艇，或用门楣板和冲浪板迎战深海巨浪，躲避克苏鲁的触须。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2308151f'/%3E%3Cpath d='M4 23 Q12 2 28 11 Q14 11 20 19L27 23Q18 26 15 22 Q6 26 4 23' fill='%23ff9757'/%3E%3C/svg%3E">
-<title>深海挑战 · Sea Challenge</title>
+<title>克苏鲁冲浪模拟器</title>
 <style>/*CSS*/</style>
 </head>
 <body data-view="load" data-source="keyboard">
@@ -32,10 +32,21 @@
 </svg>
 <canvas id="ocean" aria-label="实时深海风暴"></canvas>
 <div id="splash" class="full">
-  <div class="opening"><div class="beam"><i data-icon="burst"><svg aria-hidden="true"><use href="#burst"></use></svg></i> SEA &nbsp; CHALLENGE</div>
-    <h1>深海挑战</h1>
-    <div class="load-meter"><div id="loadBar"></div></div>
+  <div class="opening">
+    <div class="load-mark">
+      <svg class="seal" viewBox="0 0 88 88" aria-hidden="true" fill="none">
+        <circle cx="44" cy="44" r="39" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="44" cy="44" r="35" stroke="currentColor" stroke-width="1.7" stroke-dasharray="1 5.1"/>
+        <path d="M41 8 44 0l3 8-3 8zM8 41l8 3-8 3-8-3zm72 0 8 3-8 3-8-3zM41 80l3-8 3 8-3 8z" fill="currentColor"/>
+        <path d="M17 53c16-6 12-27 34-30 8-1 18 5 18 14-5-7-13-5-17-1-8 9 2 19 17 17-21 4-23-11-38-2-7 4-10 4-14 2Z" fill="currentColor"/>
+        <path d="M21 59c10 2 13-9 25-4 6 2 10 8 22 4M30 65c12-10 18 4 29 0" stroke-width="3.5" stroke-linecap="round" stroke="currentColor"/>
+      </svg>
+      <div><h1>克苏鲁冲浪模拟器</h1><em>CTHULHU SURF SIMULATOR</em></div>
+    </div>
+    <div class="release"><span>V1.1</span></div>
+    <div class="load-meter" role="progressbar" aria-label="加载海域" aria-valuemin="0" aria-valuemax="100"><div id="loadBar"></div></div>
     <div class="load-info"><span id="loading">唤醒深海</span><span id="percent">0%</span></div>
+    <div class="credits">cover by GPT<br>design by PP</div>
     <button hidden id="loadRetry">重新加载</button>
   </div>
 </div>
@@ -58,17 +69,18 @@
     </svg>
   </div>
   <img id="cover" alt="" src="@@COVER@@"></div>
+<canvas id="spritz" aria-hidden="true"></canvas>
 <div id="edge"></div>
 <div id="hit"></div>
 <div id="home" class="full" hidden>
   <section class="main-index">
-    <div class="beam"><i data-icon="burst"></i> SEA &nbsp; CHALLENGE</div>
-    <h1>深海挑战</h1>
+    <div class="beam"><i data-icon="burst"></i> CTHULHU SURF SIMULATOR</div>
+    <h1>克苏鲁冲浪模拟器</h1>
     <div class="choices" id="gate">
       <button class="mode primary" id="enterSea"><i data-icon="helm"></i><span><strong id="enterText">点击屏幕开始</strong><small>Enter 键　/　手柄 A</small></span><i data-icon="right"></i></button>
     </div>
     <div class="choices" id="modes" hidden>
-      <button class="mode primary" id="challenge"><i data-icon="helm"></i><span><strong>挑战模式</strong><small>风浪持续增强，按生存时间排名</small></span><i data-icon="right"></i></button>
+      <button class="mode primary" id="challenge"><i data-icon="helm"></i><span><strong>挑战模式</strong><small>风浪渐强，巨浪不时袭来，按生存时间排名</small></span><i data-icon="right"></i></button>
       <button class="mode secondary" id="experience"><i data-icon="wave"></i><span><strong>体验模式</strong><small>随时换船，调整风浪和克苏鲁等级</small></span><i data-icon="right"></i></button>
     </div>
   </section>
@@ -79,7 +91,7 @@
     <div id="ranks" aria-live="polite"></div>
     <small id="syncError" class="warn" role="status" hidden>更新失败，暂时保留上次排名</small>
   </section>
-  <div class="credit">SEA CHALLENGE <b>／</b> V1.0</div>
+  <div class="credit">CTHULHU SURF SIMULATOR <b>／</b> V1.1</div>
 </div>
 <div id="tools" hidden>
   <button id="volume" class="circle" aria-label="声音" title="声音 M"><i data-icon="speakers"></i></button>
@@ -90,8 +102,8 @@
   <div class="dragTip" id="dragTip">拖动查看船体</div>
   <section id="chart">
     <div class="overline" id="chartOver">挑战模式</div>
-    <h2>选择船只</h2>
-    <div id="boats" class="tabs" role="group" aria-label="船只"></div>
+    <h2>选择载具</h2>
+    <div id="boats" class="tabs" role="group" aria-label="载具"></div>
     <div class="shipTitle"><h3 id="vesselName"></h3><span id="featured" hidden>推荐</span><span id="vesselIndex"></span></div>
     <div id="attributes"></div>
     <p id="strategy"></p>
@@ -131,7 +143,7 @@
       <path id="drive" d="M19 32H26V65H19Z"/><path id="stern" d="M7 71H38L35 82H10Z"/>
       <path id="rudder" d="M18 85H27V92H18Z"/>
     </svg>
-    <div><strong id="hp"></strong><div class="meter"><div id="condition"></div></div><small id="leak"></small><small id="specific"></small><small id="damaged"></small></div>
+    <div><strong id="hp"></strong><div class="meter"><div id="condition"></div></div><small id="leak"></small><small id="specific"></small><div id="rideGauge" class="meter" hidden><div id="balance"></div></div><small id="damaged"></small></div>
   </div>
   <div id="velocity"><div class="gauge"><b id="speed"></b> <span>节</span></div>
     <div id="speedBar" class="meter"><div id="thrust"></div><em id="ideal"></em></div>

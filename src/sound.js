@@ -91,11 +91,13 @@ export function createSound(){
       if(type==='hole')swell(2734,.28,.81,.12,'bandpass');
     }
   }
-  let threat=0,lastStrike=-1;
+  let threat=0,lastStrike=-1,lastRoll=-1;
   function sync(s,effect,active){
     if(!ctx||!enabled||ctx.state==='closed')return;
     const dive=effect?.dive||0,i=active?s.intensity:.20;
-    const wave=active?Math.max(0,1-s.eta/3.75):0;
+    // A long swell is heard well before the crown comes over the deck.
+    const massive=active&&s._wave?.giant;
+    const wave=active?Math.max(0,1-s.eta/(massive?7.5:3.75))*(massive?1.58:1):0;
     change(mix.gain,active?.72:.34,.32);
     change(sub.frequency,dive>.01?372:14700,.16);
     change(rumble.g,.55+i*.97+wave*.72);
@@ -104,7 +106,7 @@ export function createSound(){
     change(hiss.g,.044+i*.049+wave*.10+Math.min(1,Math.abs(s.speed)/13)*.064);
     change(hiss.f,680+265*i+157*Math.sin(s.t*.832));
     change(hull.g,.06+.35*wave);
-    const engine=active&&!s.dead&&!s.rig&&s.id!=='sail'&&s.id!=='kayak'&&s.parts.drive>0;
+    const engine=active&&!s.dead&&['speed','yacht','rib'].includes(s.id)&&s.parts.drive>0;
     const live=active&&!s.dead;
     const iron=live&&s.rig?s.rig.guns.reduce((v,g)=>g.loose&&!g.out?Math.max(v,Math.abs(g.v)):v,0):0;
     change(gunTrack.g,Math.min(.48,iron*.084),.038);
@@ -125,19 +127,30 @@ export function createSound(){
     groan=effect?.beast;
     if(effect?.threat&&threat!==effect.threat){
       const heavy=effect.threat===2;
-      tone(heavy?57:71,heavy?105:148,heavy?.25:.119,heavy?3:1.58,0,'triangle');
-      swell(477,heavy?1.46:.79,heavy?2.59:1.28,.095);
-      swell(1430,heavy?.77:.36,1.46,heavy?1.72:.74,'bandpass');
+      tone(heavy?57:71,heavy?105:148,heavy?.25:.119,heavy?4.88:2.98,0,'triangle');
+      swell(477,heavy?1.46:.79,heavy?4.38:2.63,.095);
+      swell(1430,heavy?.77:.36,1.1,heavy?4.16:2.38,'bandpass',.3);
     }
     threat=effect?.threat||0;
-    if(s.strike&&s.strike.tick!==lastStrike&&s.tick-s.strike.tick<51){
-      lastStrike=s.strike.tick;
-      const heavy=s.strike.kind==='slam';
+    if(s.breaker&&s.breaker.tick!==lastRoll&&s.tick-s.breaker.tick<30){
+      lastRoll=s.breaker.tick;
+      swell(385,1.31,1.24);swell(1910,.68,.83,.08);tone(88,34,.11,.73);
+    }
+    const pulse=s.splashes.at(-1);
+    if(pulse&&pulse.tick!==lastStrike&&s.tick-pulse.tick<51){
+      lastStrike=pulse.tick;
+      const heavy=pulse.kind==='slam';
+      swell(3620,heavy?.81:.42,.2,.01,'bandpass',.006);
+      for(const delay of [.24,1.02,1.78])swell(506,(.48+pulse.power)/(1+delay),1.45,delay,'lowpass',.27);
       tone(heavy?123:168,31,heavy?.41:.17,heavy?1.48:.46);
       swell(118,heavy?3.1:1.,1.92);swell(1560,heavy?.84:.41,1.39,.05);
-      if(heavy&&s.strike.force>.55)crunch();
+      if(heavy&&pulse.hit&&s.strike?.tick===pulse.tick&&s.strike.force>.55)crunch();
     }
-    if(s.stroke>.045&&!stroke){swell(1160,.28,.61,.03,'bandpass');swell(348,.61,.55)}
+    if(s.stroke>.045&&!stroke){
+      if(s.id==='surf'||s.id==='panel'){
+        swell(1800,.14,.32,.02,'bandpass');swell(510,.26,.36);
+      }else{swell(1160,.28,.61,.03,'bandpass');swell(348,.61,.55)}
+    }
     stroke=s.stroke>.045;
     if(s.rig){
       let count=0;
@@ -158,13 +171,15 @@ export function createSound(){
     if(s.event&&s.event.tick!==lastHit&&s.tick-s.event.tick<65){
       lastHit=s.event.tick;
       swell(1730,.38,1.27);swell(208,1.56,1.83);tone(116,41,.21,.55);
+      if(s.event.giant){swell(126,2.26,3.9);swell(1427,.44,2.81,.3);tone(65,24,.17,3.15)}
       if(s.event.broken.length)crunch();
     }
     if(s.dead&&!wasDead){crunch();tone(83,19,.31,4.6,.21)}
     wasDead=s.dead;
   }
   return {unlock,sync,
-    reset(){lastHit=lastStrike=-1;threat=0;lastRig=lastCabin=timber=0;stroke=wasDead=groan=false},
+    collision(loss){tone(168,41,.12+.28*Math.min(1,loss*4),.48);swell(237,.87,.91);swell(1190,.24,.37,.058)},
+    reset(){lastHit=lastRoll=lastStrike=-1;threat=0;lastRig=lastCabin=timber=0;stroke=wasDead=groan=false},
     click(){unlock();tone(713,361,.059,.125);swell(2700,.054,.088,0,'bandpass',.005)},
     start(){unlock();tone(147,128,.09,.62);tone(293,263,.04,.64,.19)},
     toggle(){enabled=!enabled;if(enabled)unlock();if(ctx)change(mix.gain,enabled?.6:0,.065);return enabled},

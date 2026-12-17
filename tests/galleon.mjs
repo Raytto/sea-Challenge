@@ -125,6 +125,8 @@ test('galleon / a loose gun crosses the deck, strikes sailors and opens the oppo
   const s=ship(),r=s.rig,g=r.guns[5];
   s.roll=0;
   g.rope=.08;
+  // The armoured gunport has already taken a hit on this side.
+  r.panels[4].hp=.32;
   rigImpact(s,.07,-beam,52,.85);
   assert.ok(g.loose&&!g.out&&g.x>0&&g.v<0);
   let crossed=false;
@@ -212,12 +214,12 @@ test('review / the terminal frame, submission and credentials survive repeated p
 test('review / monster levels, strikes and their locked landing points stay in sync',async()=>{
   const {setMonsterLevel}=await import('../src/sim.js');
   const recorder=createRecorder(),s=createSim('galleon',2,1);
-  for(let i=0;i<680&&!s.dead;i++){
+  for(let i=0;i<834&&!s.dead;i++){
     if(i===2)setMonsterLevel(s,10);
-    if(i===450)setMonsterLevel(s,0);
-    if(i===494)setMonsterLevel(s,7);
-    if(i===519)s.level=4;
-    const mask=i<450?1:8;
+    if(i===677)setMonsterLevel(s,0);
+    if(i===704)setMonsterLevel(s,7);
+    if(i===727)s.level=4;
+    const mask=i<556?1:i<626?17:8;
     recorder.before(s,mask);step(s,mask);
   }
   assert.ok(s.strikes.some(a=>a.kind==='slam'));

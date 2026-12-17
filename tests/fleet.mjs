@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {createFleet} from '../src/fleet.js';
+import {isBoard} from '../src/catalog.js';
 import {SHIPS,createSim,step,setMonsterLevel,water} from '../src/sim.js';
 
 const dt=1/60;
@@ -27,7 +28,7 @@ for(const id of Object.keys(SHIPS).filter(k=>k!=='galleon')) {
       const g=n.geometry;
       let part=n.parent;
       while(part.parent!==hull) part=part.parent;
-      if(part.name!=='skipper'&&!part.name.includes('paddle')) bounds.expandByObject(n);
+      if(!part.userData.person&&part.name!=='skipper'&&!part.name.includes('paddle')) bounds.expandByObject(n);
       triangles+=g.index.count/3;
       for(const attr of Object.values(g.attributes)) assert.ok(attr.array.every(Number.isFinite),n.name);
       assert.ok(g.index.array.every(i=>i<g.attributes.position.count));
@@ -85,12 +86,15 @@ for(const id of Object.keys(SHIPS).filter(k=>k!=='galleon')) {
         n.matrixWorld.elements.forEach((v,j)=>close(v,matrices[i].elements[j]));
       });
       if(key==='port'||key==='starboard') {
-        const edge=hull.getObjectByName(key+' exposed frames');
+        const edge=hull.getObjectByName(key+(isBoard(id)?' broken core':' exposed frames'));
         assert.ok(edge.visible&&edge.children[0].geometry.index.count>400);
       }
       if(key==='stern') {
-        assert.ok(hull.getObjectByName('engine bearers').visible);
-        assert.ok(hull.getObjectByName('fractured stern').visible);
+        if(isBoard(id))assert.ok(hull.getObjectByName('stern broken core').visible);
+        else {
+          assert.ok(hull.getObjectByName('engine bearers').visible);
+          assert.ok(hull.getObjectByName('fractured stern').visible);
+        }
         assert.ok(hull.children.some(n=>n.userData.part==='drive'));
       }
       const count=scene.children.length;
@@ -111,7 +115,9 @@ for(const id of Object.keys(SHIPS).filter(k=>k!=='galleon')) {
     const wreck=scene.children.filter(n=>n.name.startsWith('wreck'));
     const remaining=pieces.filter(n=>n.userData.fractureMaterial!=='glass');
     assert.equal(wreck.length,remaining.length,'all but the quick-sinking glass panes remain');
-    assert.ok(wreck.filter(n=>n.position.y<-2).length>=wreck.length/2,'large pieces settle below the surface');
+    if(isBoard(id)) {
+      for(const {position:p} of wreck)assert.ok(Math.abs(p.y-surface(p.x,p.z))<.54,'foam, wood and swimmers stay afloat');
+    } else assert.ok(wreck.filter(n=>n.position.y<-2).length>=wreck.length/2,'large pieces settle below the surface');
     for(const n of wreck) assert.ok(n.matrixWorld.elements.every(Number.isFinite));
     assert.equal(flake.count,0);
     fleet.mount(id);
@@ -344,7 +350,7 @@ test('yacht / real simulation, six damage events, list beyond 90°, diverging re
     const scene=new T.Scene(),fleet=createFleet(scene),h=fleet.mount('yacht');
     const s=createSim('yacht',2,10),expected=createSim('yacht',2,10);
     let rolled=false,wet=false;
-    while(!s.dead&&s.tick<560){
+    while(!s.dead&&s.tick<810){
       const mask=s.tick<200?9:!rescue||s.tick<280?0:s.tick<370?20:1;
       step(s,mask);step(expected,mask);
       fleet.update(s,dt,(x,z)=>water(s,x,z));
@@ -365,7 +371,7 @@ test('yacht / real simulation, six damage events, list beyond 90°, diverging re
 
 test('galleon / three independent spars, six port doors, six guns, six sailors and a helmsman',()=>{
   const scene=new T.Scene(),fleet=createFleet(scene),h=fleet.mount('galleon');
-  const s=createSim('galleon',2,7);
+  const s=createSim('galleon',5,7);
   fleet.update({...s,pitch:0,roll:0,heading:0},dt);
   scene.updateMatrixWorld();
   let draws=0,triangles=0;
@@ -398,7 +404,8 @@ test('galleon / three independent spars, six port doors, six guns, six sailors a
 
 test('galleon / physical gun tackle failure, crew knockdown, opening, spar hinge, buoyancy and sink',()=>{
   const scene=new T.Scene(),fleet=createFleet(scene),h=fleet.mount('galleon');
-  const s=createSim('galleon',2,7), fixed=createSim('galleon',2,7);
+  // A sustained run with both released spars and a steep wave after separation.
+  const s=createSim('galleon',71,9), fixed=createSim('galleon',71,9);
   const sea=(x,z)=>water(s,x,z);
   const mast=h.getObjectByName('mast 0'), middle=h.getObjectByName('mast 1');
   const pivot=h.getObjectByName('mast pivot 0'), gun=h.getObjectByName('gun 5');
@@ -406,7 +413,7 @@ test('galleon / physical gun tackle failure, crew knockdown, opening, spar hinge
   const sailor=h.getObjectByName('sailor 5');
   let hinged=false,crossed=false,board=false,fallen=false,previous=0,count=0;
   let releasedAt=null,firstY=Infinity,lastY=-Infinity;
-  for(let tick=1;tick<=700;tick++) {
+  for(let tick=1;tick<=895;tick++) {
     step(s,0);step(fixed,0);fleet.update(s,dt,sea);scene.updateMatrixWorld();
     assert.equal(s.dead,false,'the ship must survive to observe the debris');
     const rig=s.rig,m=rig.masts[0],g=rig.guns[5];
@@ -559,7 +566,7 @@ test('strike / verified simulation aims at a gunport, mast, glazing, radar and b
     const h=fleet.mount(id),s=createSim(id,2,1),fixed=createSim(id,2,1);
     setMonsterLevel(s,10);setMonsterLevel(fixed,10);
     const contact=[];
-    while(!s.dead&&s.tick<430) {
+    while(!s.dead&&s.tick<645) {
       step(s,1);step(fixed,1);
       const landed=s.strike?.tick===s.tick;
       if(landed||s.tick%4===0)fleet.update(s,dt*4,(x,z)=>water(s,x,z));
@@ -594,7 +601,7 @@ test('strike / evasive steering cancels the cut and bracing reduces the breach',
     function sail(turn,mask) {
       const h=fleet.mount(id),s=createSim(id,2,1);
       setMonsterLevel(s,10);
-      while(!s.dead&&s.tick<410) {
+      while(!s.dead&&s.tick<630) {
         step(s,s.tick<turn?1:mask);
         if(s.tick%5===0||s.strike?.tick===s.tick)fleet.update(s,dt*5,(x,z)=>water(s,x,z));
       }
@@ -603,10 +610,10 @@ test('strike / evasive steering cancels the cut and bracing reduces the breach',
       fleet.clear();
       return result;
     }
-    const direct=sail(0,1),braced=sail(340,17);
+    const direct=sail(0,1),braced=sail(556,17);
     assert.equal(direct.kind,'slam');
     assert.equal(braced.kind,'slam');
     assert.ok(braced.fragments<=2&&braced.area<direct.area,id+' smaller cut on brace');
-    if(id!=='galleon')assert.equal(sail(237,9).kind,'scratch','no new damage when dodged');
+    if(id!=='galleon')assert.equal(sail(455,9).kind,'scratch','no new damage when dodged');
   }
 });

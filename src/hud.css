@@ -9,6 +9,9 @@
 .prediction{width:100%;display:flex;align-items:center;justify-content:space-between;gap:9px;font:600 17px var(--num);font-variant-numeric:tabular-nums}
 .prediction>span{display:flex;align-items:center;gap:5px}
 .prediction i{width:21px;height:21px;color:#aeddec}
+.prediction .rogue{color:#ffb36b}
+.prediction .rogue i{display:none}
+.prediction .rogue:before{content:"巨浪";font-size:.82em;font-weight:700;white-space:nowrap}
 #bearing{font:600 15px var(--cn);letter-spacing:.04em}
 #arrival{min-width:53px;justify-content:flex-end}
 .compass{width:100%;height:23px;margin-top:5px;border-bottom:1px solid #caedfa7a;position:relative}

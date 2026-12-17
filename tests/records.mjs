@@ -1,3 +1,4 @@
+import { rules } from '../server/rules.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -33,7 +34,7 @@ async function serve(t, options = {}) {
     if (status >= 400) assert.deepEqual(Object.keys(result), ['error']);
     return result;
   }
-  const start = async (ship = 'speed') => request('/api/start', 200, { ship });
+  const start = async (ship = 'speed') => request('/api/start', 200, { ship, rules });
   const board = async (ship = 'speed') => request('/api/board?ship=' + ship);
   const finish = async (score, status = 200) => request('/api/finish', status, score);
   return { base, request, start, board, finish, advance: ms => { now += ms; }, close };
@@ -68,18 +69,18 @@ async function runVoyage(ship, seed, commands = [[0, 0]]) {
   return { ticks: state.tick, inputs: commands.slice(0, next) };
 }
 
-test('routes protect records and issue independent secrets for the four active hulls', async t => {
+test('routes protect records and issue independent secrets for all six classes', async t => {
   const { request, board, start } = await serve(t);
   assert.deepEqual(await request('/api/health'), { ok: true });
   const tickets = new Set();
-  for (const ship of ['galleon', 'yacht', 'kayak', 'speed']) {
+  for (const ship of ['galleon', 'yacht', 'kayak', 'speed', 'panel', 'surf']) {
     assert.deepEqual(await board(ship), { ship, rows: [] });
     const { ticket, seed } = await start(ship);
     assert.ok(/^[\w-]{32}$/.test(ticket));
     assert.ok(Number.isSafeInteger(seed) && seed > 0 && seed < 2147483647);
     tickets.add(ticket);
   }
-  assert.equal(tickets.size, 4);
+  assert.equal(tickets.size, 6);
   for (const ship of ['all', 'rib', 'sail', '__proto__', null, ' ', ['speed'], 'yacht;--']) {
     await request('/api/start', 400, { ship });
   }
@@ -123,7 +124,7 @@ test('local web listener serves built assets only and never falls through to sou
 test('malformed payloads, cross-origin writes, ignored spoofed IP and retry cooldown', async t => {
   const { request, advance, base } = await serve(t);
   const path = '/api/start';
-  const data = { ship: 'speed' };
+  const data = { rules, ship: 'speed' };
   await request(path, 403, data, { Origin: 'https://other.invalid' });
   await request(path, 415, data, { 'Content-Type': 'text/plain' });
   await request(path, 415, data, { 'Content-Encoding': 'gzip' });
@@ -143,7 +144,7 @@ test('reverse proxy mode validates canonical origin and separates clients', asyn
   const origin = 'https://test.invalid';
   const { request } = await serve(t, { trustProxy: true, origin });
   const path = '/api/start';
-  const data = { ship: 'galleon' };
+  const data = { rules, ship: 'galleon' };
   await request(path, 403, data, { Origin: 'https://sub.test.invalid' });
   const proxy = { Origin: origin, 'X-Real-IP': '192.0.2.1' };
   for (let i = 0; i < 24; i++) await request(path, 200, data, proxy);
@@ -194,7 +195,7 @@ test('replay validates exact death tick and concurrent duplicate submits only re
 
 test('real replay in each class, top ten only, deterministic ordering and no overall table', async t => {
   const { start, finish, board, advance } = await serve(t);
-  for (const ship of ['galleon', 'yacht', 'kayak', 'speed']) {
+  for (const ship of ['galleon', 'yacht', 'kayak', 'speed', 'panel', 'surf']) {
     const rows = [];
     const count = ship === 'kayak' ? 12 : 1;
     for (let i = 0; i < count; i++) {
@@ -281,4 +282,13 @@ test('a three-masted voyage accepts all three sail binds and replays a unique fi
   advance(120000);
   await finish({ ...score, ticket: other.ticket, inputs: [[0, 32]] }, 400);
   assert.deepEqual((await board('yacht')).rows, []);
+});
+
+test('old or missing physics versions fail before a ranked run is issued', async t => {
+  const { request, start } = await serve(t);
+  for (const value of [undefined, 'prior-release']) {
+    const result=await request('/api/start', 409, { ship:'galleon', rules:value });
+    assert.match(result.error, /刷新/);
+  }
+  assert.ok((await start('galleon')).ticket);
 });

@@ -132,7 +132,7 @@ export function controls(hooks){
       ok.bits&=~0xf000;
     }
     current=screen==='play'?driveValues(ok):null;
-    if(screen==='play'||screen==='pick'||screen==='replay'){
+    if(screen==='play'||screen==='pick'||screen==='replay'||screen==='watch'){
       const x=trim(ok.u),y=trim(ok.v);
       if(x||y)hooks.look(x*320*dt,y*210*dt);
     }

@@ -1,0 +1,101 @@
+#modes{gap:10px}
+#crewGate i{width:27px;height:27px}
+#crewGate strong{display:flex;align-items:center;gap:15px}
+#crewGate strong:after{content:'1–30 人';font:600 12px var(--cn);border:1px solid #31160261;padding:2px 6px;border-radius:4px;letter-spacing:.03em}
+#rankScope{font-size:12px;white-space:nowrap;padding:4px;color:#92eff0;min-height:26px}
+.row .homeName{display:flex;align-items:center;gap:6px;min-width:0}
+.homeName svg,.crewRow svg,#shipRoll svg,.vignette svg{flex:none}
+.homeName em{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:normal}
+.homeName small{font-size:10px;color:#9ec1d1}
+#figurehead{display:flex;justify-content:space-evenly;gap:12px;margin:8px 0 14px}
+#figurehead button{position:relative;background:#132d3c;border:1px solid #95aecc44;border-radius:14px;padding:7px 11px;font-size:12px;flex-direction:column;gap:2px;color:#ccdce6}
+#figurehead button[aria-pressed=true]{border-color:var(--fire);box-shadow:0 0 0 1px var(--fire);color:white}
+#figurehead button[aria-pressed=true]:after{content:'✓';font:bold 14px var(--cn);position:absolute;right:-6px;bottom:-5px;width:20px;height:20px;background:var(--fire);border-radius:50%;color:#072430}
+#crewForm{display:grid;gap:9px;font-size:14px}
+#crewForm label{display:grid;gap:5px;color:#c0dbe6}
+#crewForm input{width:100%;padding:10px 13px;line-height:1.5;border-radius:5px;background:#030f1c;border:1px solid #7daaba87;color:white;font-size:16px}
+#crewForm input:focus{outline:1px solid #ffb56b}
+#crewForm input:disabled{opacity:.63}
+#crewForm small,#publicHint,.crewList:empty,#lostReason,#crewStats{font-size:13px;color:#b6ccd7;line-height:1.57}
+.vignette{display:flex;gap:10px;justify-content:center;align-items:center;align-self:center;max-width:100%;width:fit-content;margin:auto;background:#051321dd;border:1px solid #9ce9ff3d;padding:6px 15px 6px 7px;border-radius:24px;box-shadow:0 6px 12px #0002}
+#previewUser{max-width:222px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#joinError{color:#ffb17e;font-size:13px;line-height:1.5}
+#voyageBar,#deckWatch{position:fixed;inset:0;z-index:3;pointer-events:none;text-shadow:0 2px 7px #001125}
+#voyageBar button,#deckWatch button,#manifest{pointer-events:auto}
+#crewCount,#crewCode,#timber,#trialClock,.watchHelp,#signal,.lookout,#manifest,#crewPlayback{position:absolute;border:1px solid #a4dff633;border-radius:6px;background:#041525c9;color:#e9f5fa;backdrop-filter:blur(9px)}
+#crewCount{top:var(--edge);right:calc(var(--edge) + 126px);padding:10px 14px;font-weight:bold;font-size:15px;font-variant-numeric:tabular-nums}
+#crewCode,#timber{left:var(--edge);top:calc(var(--edge) + 61px);padding:8px 12px;font-size:13px;letter-spacing:.04em}
+#timber{color:#a4f7e7;max-width:34vw}
+#trialClock,#signal,.watchHelp,#crewPlayback{left:50%;transform:translateX(-50%);text-align:center}
+#trialClock{top:var(--edge);padding:10px 19px;letter-spacing:.08em;font-size:14px}
+#trialClock b,#watchTime{font:700 clamp(18px,1.8vw,27px) var(--num);color:#ffc188;font-variant-numeric:tabular-nums}
+#trialClock small{display:block;letter-spacing:0;font-size:13px;color:#cedde5;margin-top:4px}
+#trialClock.finalCount{border-color:#ffba805f;background:#39231bdd}
+#signal{position:fixed;top:25%;max-width:90vw;color:#ffcf9d;z-index:9;padding:8px 15px;font-size:14px;pointer-events:none}
+.lookout{left:var(--edge);top:var(--edge);padding:17px 20px;display:grid;gap:7px}
+#watchNote{font-size:13px;color:#d7e8ef}
+.lookout button,#crewPlayback button{padding:8px 14px;font-size:14px}
+#manifest{top:var(--edge);right:var(--edge);width:clamp(183px,17vw,258px);padding:10px;max-height:calc(100dvh - var(--edge)*2);display:flex;flex-direction:column}
+#manifest header,#bothRanks header,.crewSummary,#seal,#crewButtons{display:flex;gap:12px;align-items:center;justify-content:space-between}
+#manifest header{padding:0 3px 7px 7px;font-size:14px}
+#shipRoll,#bothRanks .crewList{overflow:auto;scrollbar-width:thin;scrollbar-color:#99ccdb60 transparent}
+#shipRoll button{width:100%;text-align:left;justify-content:flex-start;gap:8px;padding:6px 5px;font-size:13px;border-radius:5px}
+#shipRoll button[aria-pressed=true]{background:#efa05535;color:#ffc489}
+#shipRoll span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#shipRoll small{margin-left:auto;color:#9cbcc9;font-size:11px}
+.watchHelp{bottom:var(--edge);font-size:13px;padding:9px 16px}
+#crewPlayback{position:fixed;bottom:12%;display:flex;align-items:center;gap:10px;z-index:4;padding:10px 14px;font-size:14px}
+#logbook,#lostSea section{width:min(910px,94vw);max-height:94dvh;overflow:auto;background:linear-gradient(150deg,#102837f5,#05141ff7);border:1px solid #bdd1e23a;border-radius:12px;padding:clamp(17px,2.1vw,29px);box-shadow:0 12px 70px #0005}
+#lostSea section{width:min(419px,94vw);text-align:center}
+#lostSea h2{margin:12px 0}
+#lostReason{margin:10px 0 22px}
+.crewSummary h2{font-size:clamp(19px,1.8vw,28px);margin-top:5px}
+#survived{font:700 clamp(24px,3.2vw,50px) var(--num);color:#ffb174}
+#crewStats{margin-top:5px}
+#bothRanks{margin:19px 0;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+#bothRanks section{min-width:0}
+#bothRanks header{height:37px;border-bottom:1px solid #90baca36;gap:6px}
+#bothRanks header h3{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bothRanks header button,#manifest header button{font-size:13px;color:#8ae3e4;padding:4px;white-space:nowrap}
+#scope{margin-left:auto}
+#bothRanks .crewList{max-height:min(36vh,330px);min-height:94px}
+#bothRanks section>small{display:block;color:#9ec0cf;min-height:19px;margin-top:7px;font-size:12px}
+.crewRow{border-bottom:1px solid #93b9cd1c;display:flex;gap:8px;align-items:center;font-size:14px;height:47px;padding:3px 6px;border-radius:3px}
+.crewRow.mine{background:#19979a31;color:#a0f7f0}
+.crewRow>b{min-width:23px;text-align:center;font:600 16px var(--num);color:#bbd5e1}
+.crewRow>div{display:grid;flex:1;min-width:0}
+.crewRow span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crewRow small{font-size:11px;color:#9abbc5;margin-top:2px}
+.crewRow time{font:600 16px var(--num);font-variant-numeric:tabular-nums}
+.crewRow:first-child>b{color:#ffbd8a}
+#seal{justify-content:flex-start}
+#seal button,#crewButtons button{min-height:42px;font-size:14px;white-space:nowrap;padding:8px 16px}
+#crewButtons{margin-top:15px;justify-content:center}
+#crewButtons .primary{flex:1}
+#crewPost[disabled]{opacity:.65}
+@media(max-height:800px){#modes .mode{min-height:64px;padding-block:10px}#bothRanks{margin:11px 0}}
+@media(max-width:790px){
+ #bothRanks{grid-template-columns:1fr;gap:12px}
+ #bothRanks .crewList{min-height:0;max-height:26vh}
+ #crewCount{top:74px;right:var(--edge);padding:6px 9px;font-size:12px}
+ #timber,#crewCode{font-size:12px;padding:6px 8px}
+ #manifest{top:auto;bottom:var(--edge);max-height:31vh;width:min(200px,43vw)}
+ .watchHelp{display:none}
+ #trialClock{top:max(10px,env(safe-area-inset-top));width:max-content;font-size:12px;padding:5px 9px}
+ #trialClock small{font-size:10px}
+ #crewButtons{gap:5px}
+ #crewButtons button{padding:7px;font-size:13px}
+ #figurehead button{padding:5px}
+ #figurehead svg{max-width:52px;height:52px}
+ .lookout{padding:9px 13px}
+}
+@media(max-width:570px){
+ #timber{top:calc(116px + env(safe-area-inset-top));max-width:56vw}
+ #crewCode,#crewCount{top:calc(74px + env(safe-area-inset-top))}
+}
+@media(max-width:375px){
+ #trialClock{padding:5px;letter-spacing:0}
+ #trialClock small{display:none}
+ #trialClock b{display:block}
+ #crewCode{font-size:11px}
+}

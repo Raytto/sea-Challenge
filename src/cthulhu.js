@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {water} from './sim.js';
+import {timing,armRadius,whipPoint} from './encounters.js';
 
 // An octopoid head, a mantle of trailing feelers, a scaled torso and folded
 // wings. All parts are built in three dimensions, with +Z facing the vessel.
@@ -14,19 +14,23 @@ void main(){
   vec3 v=position;
   #ifdef BODY
     float crown=smoothstep(.37,.79,abs(v.x));
+    float tendrils=smoothstep(.275,.38,v.z);
+    v.y+=.027*tendrils*sin(v.x*17.+time*.253+2.4*v.z);
+    v.x+=.015*tendrils*cos(v.y*14.+time*.27);
     float weight=smoothstep(.13,.40,v.z)*max(.0,.71-v.y);
-    v.y+=.047*crown*sin(time*.52+v.x*6.1+v.z*3.2);
-    v.x+=.029*crown*sin(v.y*5.6+time*.4+v.x*8.1);
-    v.z+=.073*crown*cos(v.y*6.2+time*.63);
-    v.x+=.032*sin(time*1.08+v.y*19.+v.x*25.)*weight;
-    v.z+=.045*cos(time*1.53+v.y*17.+v.x*18.)*weight;
-    v.y+=.0058*sin(time*.93+v.x*4.2)*smoothstep(.0,.6,v.y);
+    v.x+=.012*sin(v.y*16.+v.z*11.)*smoothstep(.72,.98,v.y);
+    v.y+=.047*crown*sin(time*.162+v.x*6.1+v.z*3.2);
+    v.x+=.029*crown*sin(v.y*5.6+time*.124+v.x*8.1);
+    v.z+=.073*crown*cos(v.y*6.2+time*.142);
+    v.x+=.032*sin(time*.21+v.y*19.+v.x*25.)*weight;
+    v.z+=.045*cos(time*.27+v.y*17.+v.x*18.)*weight;
+    v.y+=.0058*sin(time*.152+v.x*4.2)*smoothstep(.0,.6,v.y);
     float mantle=.00145*sin(92.*v.y+sin(v.x*58.+v.z*21.))*sin(77.*v.x+v.y*14.);
     v+=normal*mantle;
   #endif
   vec4 wp=modelMatrix*vec4(v,1.);
   P=wp.xyz;
-  N=normalize(mat3(modelMatrix)*normal);
+  N=normalize((normalMatrix*normal)*mat3(viewMatrix));
   skin=v;
   // Fold before interpolation so the final ring segment has no UV seam.
   armUV=vec2(uv.x,.5+abs(uv.y-.5));
@@ -34,6 +38,7 @@ void main(){
 }`;
 const fragmentShader=`
 uniform float flash,alpha,aggression,time;
+uniform vec3 flareDir;
 varying vec3 N,P,skin;
 varying vec2 armUV;
 float hash(vec3 p){
@@ -54,11 +59,12 @@ void main(){
   if(!gl_FrontFacing)n=-n;
   vec3 l=normalize(vec3(.46,.92,-.43));
   float key=clamp(dot(n,l)*.55+.43,0.,1.);
-  float rim=pow(1.-abs(dot(n,view)),2.5);
+  float rim=pow(max(0.,1.-abs(dot(n,view))),2.5);
   float wet=pow(max(.0,dot(n,normalize(l+view))),32.);
   vec3 p=skin;
   #ifdef ARM
-    p*=.018;
+    float turn=armUV.y*6.28318;
+    p=vec3(armUV.x*10.,cos(turn),sin(turn))*.74;
   #endif
   float ripple=n3(p*29.)*.47+n3(p*101.)*.33+n3(p*227.)*.2;
   float groove=.5+.5*sin(p.y*262.+p.z*83.+ripple*13.);
@@ -71,41 +77,47 @@ void main(){
   col+=vec3(.21,.32,.38)*(.33*key*ridge+rim*.43+wet*.52+glint*.35);
   col+=vec3(.33,.55,.63)*flash*(wet*.68+rim*.44+key*.15);
   float dist=length(cameraPosition-P);
-  float mist=1.-exp(-.0017*dist);
+  float mist=1.-exp(-.00128*dist);
   vec3 vapor=vec3(.26,.38,.47)+vec3(.24,.32,.41)*flash;
   #ifdef BODY
-    // A low cloud bank occludes the feet, with finger-like mist curling
-    // up the chest. The brighter light comes from BEHIND the silhouette.
-    float column=n3(skin*vec3(6.,9.,3.)+vec3(time*.055,0.,0.));
-    float cloud=n3(skin*vec3(8.,27.,5.)+vec3(time*.043,0.,0.));
-    float fog=1.-smoothstep(.06,.40,skin.y-.13*column+.24*(cloud-.48));
-    float bands=1.-smoothstep(0.,.11,abs(skin.y-.59-.072*column+.062*cloud));
-    float lee=smoothstep(.08,.31,skin.z)*(1.-smoothstep(.09,.35,abs(skin.x)));
-    col+=vec3(.09,.18,.17)*lee*(rim*1.27+wet*1.17+.21*key);
-    float muscle=.18+.63*smoothstep(.34,.66,skin.y);
-    col*=.59+.47*muscle;
-    col=mix(col,vapor,clamp(.49*mist+.54*fog+.12*bands*column,.0,.93));
-    // A faint warm glow around both eyes, attenuated on the back.
+    float local=pow(max(0.,dot(-view,flareDir)),12.);
+    float strip=smoothstep(-.23,.89,dot(n,normalize(flareDir+vec3(.0,.33,.0))));
+    float wetEdge=strip*(.2+.8*ridge)*(.35+rim+wet*.84);
+    float air=smoothstep(480.,2370.,dist);
+    vec3 black=mix(vec3(.014,.033,.052),vec3(.053,.085,.13),air);
+    col=black+col*(.25-.10*air)+wetEdge*vec3(.036,.059,.071);
+    col+=vec3(.45,.65,.86)*flash*local*(.08+.85*wetEdge+.44*rim);
+    float beard=smoothstep(.25,.36,skin.z)*smoothstep(.18,.46,skin.y);
+    col=mix(col,col*.42+vec3(.016,.034,.049)+
+      vec3(.12,.177,.218)*(.19+.48*key+.29*rim+.6*local*flash)*(.60+.4*ridge),beard);
     vec3 eye=vec3(abs(skin.x),skin.y,skin.z)-vec3(.082,.682,.24);
-    float corona=exp(-length(eye*vec3(14.,32.,14.))*2.1);
-    col+=vec3(.77,.29,.063)*corona;
+    float corona=exp(-length(eye*vec3(23.,39.,17.))*2.4);
+    col+=vec3(.41,.145,.028)*corona;
   #elif defined(EYE)
-    col=mix(vec3(1.,.68,.246),vec3(1.,.325,.058),aggression);
-    col+=vec3(.07,.21,.04)*(flash+.3);
+    col=mix(vec3(.73,.37,.125),vec3(1.,.48,.152),aggression);
   #else
     // Twin rows of suckers follow the inner bend, changing scale toward
     // the tip. Use path UVs, so their spacing survives the downswing.
-    vec2 cup=vec2(fract(armUV.x*34.)-.5,(armUV.y-.5)*10.);
+    float q=armUV.x;
+    float row=q*24.+q*q*18.;
+    vec2 cup=vec2(fract(row+.08*ripple)-.5,(armUV.y-.5)*10.+.12*(ridge-.5));
     float lens=length(vec2(cup.x,abs(cup.y)-.54));
-    float edge=smoothstep(.36,.41,lens)-smoothstep(.41,.49,lens);
+    float edge=smoothstep(.26,.388,lens)-smoothstep(.388,.48,lens);
     float pad=1.-smoothstep(.21,.44,lens);
-    float inside=1.-smoothstep(.2,.5,abs(armUV.y-.5)*2.);
-    col=mix(col,vec3(.153,.165,.151)*(.93+.32*key),inside*.8);
-    col=mix(col,vec3(.028,.041,.045),pad);
-    col+=vec3(.24,.25,.19)*edge;
-    col=mix(col,vapor,mist*.67);
+    float inside=1.-smoothstep(.15,.43,abs(armUV.y-.5)*2.);
+    float pads=smoothstep(.04,.21,q)*(1.-smoothstep(.925,1.,q));
+    col=mix(col,vec3(.133,.158,.156)*(.78+.42*key),inside*.68*pads);
+    col=mix(col,vec3(.021,.034,.047)+.031*ridge,pad*pads);
+    col+=vec3(.14,.174,.173)*edge*pads*(.41+.34*key+.47*ridge+cup.y*.21);
+    col=mix(col,vec3(.13,.21,.275)+.22*vapor*flash,mist*.68);
+    // Fade only a near-plane intersection on an orbit under the arm.
+    if(dist<2.||armUV.x<.003)discard;
   #endif
-  gl_FragColor=vec4(col,alpha);
+  #ifdef ARM
+    gl_FragColor=vec4(col,alpha*smoothstep(2.,5.5,dist)*smoothstep(.005,.173,armUV.x));
+  #else
+    gl_FragColor=vec4(col,alpha);
+  #endif
 }`;
 
 function horn(pts,root,tip=.0008,segments=26,spokes=9){
@@ -127,7 +139,7 @@ function horn(pts,root,tip=.0008,segments=26,spokes=9){
 function anatomy(){
   const pieces=[],eyes=[];
   const body=(x,y,z,w,h,d,tilt=0,rot=0,rx=0,group=pieces)=>{
-    const g=new T.SphereGeometry(1,22,16);
+    const g=new T.SphereGeometry(1,28,19);
     g.scale(w,h,d);g.rotateX(rx);g.rotateY(rot);g.rotateZ(tilt);
     g.translate(x,y,z);group.push(g);
   };
@@ -144,26 +156,34 @@ function anatomy(){
     body(.355*s,.125,.043,.116,.217,.118,.34*s);
     body(.081*s,.716,.192,.102,.043,.057,.32*s,-.05*s);
     body(.088*s,.662,.193,.073,.031,.047,.29*s);
-    body(.082*s,.682,.236,.036,.0085,.008,.17*s,0,0,eyes);
-    body(.121*s,.697,.214,.011,.004,.006,.20*s,0,0,eyes);
+    body(.082*s,.682,.236,.0115,.0048,.012,.17*s,0,0,eyes);
+    body(.121*s,.697,.214,.005,.002,.006,.20*s,0,0,eyes);
     for(let j=0;j<6;j++){
       const u=.019*j;
       add([[s*(.018+u),.711+j*.009,.217-j*.008],[s*(.042+u),.842,.143-u*.44],
         [s*(.022+u),.945,-.014-u*.35],[s*(.067+u),.965-j*.011,-.124-u*.7]],.015,.0022,18,7);
-      // Cheek tendrils have individual length and a recurved tip.
-      const tail=.065+.052*j+.029*sin(j*4.71+s),x=.016+j*.024;
-      add([[s*x,.634-j*.006,.225-j*.012],[s*(x+.016),.526,.328-j*.009],
-        [s*(x+.051),.455,.296],[s*(x+.008+.033*sin(j+1)),tail+.17,.316],
-        [s*(x+.051+.039*cos(j*2)),tail,.393+.054*sin(j*2.73)],
-        [s*(x+.098+.027*cos(j)),tail+.094,.438]],.029+(5-j)*.0034,.002,42,11);
+      // The outer facial arms arch against the gaps above the shoulders.
+      // Shorter threads catch a sliver of backlight under the cheek.
+      const tail=.245+.037*j+.046*sin(j*4.71+s),x=.016+j*.024;
+      const reach=.073+j*.041,flex=.041*sin(j*5.81+s);
+      add([[s*x,.661-j*.003,.225-j*.012],
+        [s*(x+.012),.594+.016*sin(j),.302-j*.006],
+        [s*(x+.014*j),.522+.052*j/6,.322+.023*cos(j)],
+        [s*(reach+flex),tail+.073,.384+.03*sin(j)],
+        [s*(reach+.033+flex),tail,.363+.03*sin(j*2.73)],
+        [s*(reach+.064+flex),tail+.052+.047*sin(j*1.35+s),.432]],.022+(5-j)*.0017,.0012,46,13);
     }
+    // A pair of especially long feelers surfacing through the cloud bank.
+    add([[s*.125,.635,.203],[s*.171,.588,.282],[s*.184,.527,.331],
+      [s*.281,.553,.37],[s*.377,.538,.354],[s*.399,.424,.342],
+      [s*.347,.359,.397],[s*.322,.423,.405]],u=>.001+.033*(1-u)**1.16,0,63,12);
     // Ribbed, scalloped bat-like wings rise behind the head.
     const lines=[];
     for(let j=0;j<=5;j++){
       const t=j/5;
       const controls=[[s*.175,.342,-.151],[s*(.24+.13*t),.584-.17*t,-.26],
-        [s*(.37+.197*t),.783-.38*t,-.233],[s*(.425+.246*t),.81-.52*t,-.16-.26*t],
-        [s*(.488+.198*t),.893-.75*t,-.079-.47*t]];
+        [s*(.37+.197*t),.696-.35*t,-.233],[s*(.425+.246*t),.745-.52*t,-.16-.26*t],
+        [s*(.488+.198*t),.749-.61*t,-.079-.47*t]];
       add(controls,.037,.0006,24,8);lines.push(new T.CatmullRomCurve3(controls.map(p=>vec(...p))));
     }
     const g=new T.PlaneGeometry(1,1,30,14),a=g.attributes.position;
@@ -191,7 +211,7 @@ function anatomy(){
         [.59,.129,.35],[.578,.074,.334]]
     ];
     for(const [k,points] of tendrils.entries()){
-      add(points.map(([x,y,z])=>[s*x,y,z]),t=>.0028+(.076-.011*k)*(1-t)**.98*(1+.049*sin(t*169)),0,k===2?53:95,12);
+      add(points.map(([x,y,z])=>[s*x,y,z]),t=>.0011+(.087-.012*k)*(1-t)**1.14*(1+.049*sin(t*169)),0,k===2?53:95,12);
     }
     for(let j=0;j<4;j++){
       const k=j*.036;
@@ -210,7 +230,7 @@ function anatomy(){
 // A continuous, deforming mesh with moving cross-sections. The sweep passes
 // through the simulator's locked target, so evasive turns visibly dodge it.
 function strikingArm(material){
-  const n=96,segments=26;
+  const n=182,segments=24;
   const g=new T.BufferGeometry(),p=new Float32Array((n+1)*segments*3),indices=[];
   const attr=new T.BufferAttribute(p,3).setUsage(T.DynamicDrawUsage);
   g.setAttribute('position',attr);
@@ -226,92 +246,86 @@ function strikingArm(material){
   }
   g.setIndex(indices);
   const mesh=new T.Mesh(g,material);mesh.frustumCulled=false;
-  const control=Array.from({length:7},()=>vec()),path=new T.CatmullRomCurve3(control);
-  const a=vec(),b=vec(),tangent=vec(),normal=vec(),binormal=vec();
-  function sweep(m,y,t){
-    const heavy=m.phase==='slam',p=m.progress,h=m.height;
-    const tx=m.targetX,tz=m.targetZ,ty=m.targetY||0;
-    const L=max(1,Math.hypot(tx-m.x,tz-m.z));
-    const fx=(tx-m.x)/L,fz=(tz-m.z)/L,side=m.side||1;
-    const ox=-fz*side,oz=fx*side;
-    const hit=heavy?.75:.65;
-    const reach=ease(.01,hit-.075,p),retreat=ease(hit+.06,1,p);
-    const windup=ease(0,hit-.22,p)*(1-ease(hit-.21,hit,p));
-    const strike=ease(hit-.21,hit,p),slip=ease(hit,hit+.19,p);
-    const arc=heavy?1-.9*strike+slip*.38:1-.87*strike;
-    const z0=reach*(1-retreat),size=m.size;
-    const base=(i,f,u,rise)=>control[i].set(m.x+f*fx+u*ox,rise,m.z+f*fz+u*oz);
-    base(0,0,0,y+.238*h);
-    base(1,L*.23,h*.31,y+.186*h+windup*h*.28);
-    base(2,L*.5,h*.29,y+.15*h+z0*h*.38*arc);
-    // The elbow folds back on itself above a telegraphed strike point.
-    const arm=heavy?17:13,sink=retreat*19;
-    const centerY=y*(1-z0)+ty*z0;
-    const baseZ=L*(.28+.72*z0);
-    const startSide=h*.35*(1-z0);
-    const dev=heavy?arm*(1-strike)*1.1-2*slip:arm*(1-strike)*1.67-11*slip;
-    base(3,baseZ-(heavy?36:32),startSide+arm*1.65,centerY+windup*36+z0*16-sink);
-    base(4,baseZ-(heavy?3:9),startSide+dev+5,centerY-4*(1-z0)+windup*(heavy?45:15)+z0*(heavy?9:6)-sink);
-    base(5,baseZ,startSide+dev,centerY+windup*(heavy?43:11)+(1-z0)*-9+slip*5-sink);
-    base(6,baseZ+(heavy?10:6),startSide+dev+(heavy?-7:-5),centerY+windup*(heavy?48:9)+z0*(heavy?10:3.2)-sink);
-    const scale=ease(0,.094,p)*(1-ease(.93,1,p));
+  const pts=Array.from({length:n+1},()=>vec());
+  const tangent=vec(),normal=vec(),binormal=vec();
+  function sweep(m,t){
+    // Nonuniform rings resolve the pointed tip and guarantee a vertex
+    // ring precisely on the part which the authoritative model contacts.
+    const at=Math.round(n*.81);
+    const coord=i=>i<=at?m.contactU*i/at:m.contactU+(1-m.contactU)*(i-at)/(n-at);
+    for(let i=0;i<=n;i++)whipPoint(m,coord(i),pts[i]);
+    const scale=ease(0,.12,m.progress)*(1-ease(.87,1,m.progress));
+    normal.set(m.targetZ-m.z,0,m.x-m.targetX).normalize();
     for(let i=0;i<=n;i++){
-      const u=i/n;
-      path.getPoint(u,a);path.getPoint(max(0,u-.0045),b);
-      path.getPoint(min(1,u+.0045),tangent).sub(b).normalize();
-      if(i===0)normal.set(fz,0,-fx);
+      const a=pts[i],u=coord(i);
+      tangent.subVectors(pts[min(n,i+1)],pts[max(i-1,0)]).normalize();
       binormal.crossVectors(tangent,normal).normalize();normal.crossVectors(binormal,tangent).normalize();
-      const hammer=heavy?2.53*Math.exp(-((u-.816)**2)*172.):.4;
-      const radius=scale*(.08+size*((heavy?7.68:5.34)*(1-u)**.83+hammer))*(1+.055*sin(u*219+t*.9));
+      const radius=scale*armRadius(m,u)*(1+.028*sin(u*219+t*.35)*min(1,abs(i-at)));
       for(let j=0;j<segments;j++){
         const r=2*PI*j/segments,cs=cos(r)*radius,sn=sin(r)*radius;
+        uv[(i*segments+j)*2]=u;
         attr.setXYZ(i*segments+j,a.x+cs*normal.x+sn*binormal.x,a.y+cs*normal.y+sn*binormal.y,a.z+cs*normal.z+sn*binormal.z);
       }
     }
-    attr.needsUpdate=true;g.computeVertexNormals();
+    g.attributes.uv.needsUpdate=true;attr.needsUpdate=true;g.computeVertexNormals();
   }
   return {mesh,sweep};
 }
 
 export function oldOnes(scene){
-  const geo=anatomy(),pool=[];
+  // Render the silhouette in its own depth pass. The sky then composites it
+  // *between* storm layers, with an optical blur instead of a cut-out edge.
+  // The attacking tentacle stays in world space and shares depth with ships.
+  const geo=anatomy(),pool=[],backdrop=new T.Scene();
+  const film=new T.WebGLRenderTarget(1,1,{depthBuffer:true,minFilter:T.LinearFilter,magFilter:T.LinearFilter});
+  const layer={behemoth:{value:film.texture},viewport:{value:new T.Vector2()},veil:{value:0}};
   function create(){
-    const root=new T.Group(),form=new T.Group();
-    const uniforms={time:{value:0},alpha:{value:0},flash:{value:0},aggression:{value:0}};
+    const form=new T.Group();
+    const uniforms={time:{value:0},alpha:{value:0},flash:{value:0},aggression:{value:0},flareDir:{value:vec()}};
     function ink(defines){
-      return new T.ShaderMaterial({defines,vertexShader,fragmentShader,uniforms,transparent:true,
+      return new T.ShaderMaterial({defines,vertexShader,fragmentShader,uniforms,transparent:!!defines.ARM,
         depthWrite:true,side:T.DoubleSide,forceSinglePass:true,toneMapped:false});
     }
     const mantle=new T.Mesh(geo.mantle,ink({BODY:1})),eyes=new T.Mesh(geo.eyes,ink({EYE:1}));
     const arm=strikingArm(ink({ARM:1}));
     mantle.renderOrder=1;eyes.renderOrder=2;arm.mesh.renderOrder=3;
-    form.add(mantle,eyes);root.add(form,arm.mesh);scene.add(root);
-    const instance={root,form,uniforms,arm};pool.push(instance);return instance;
+    form.add(mantle,eyes);backdrop.add(form);scene.add(arm.mesh);
+    const instance={form,uniforms,arm};pool.push(instance);return instance;
   }
-  // Share static skin and wing geometry between every creature.
   create();
-  return (s,t,light,flash,dive,hidden,death)=>{
-    let index=0,seen=false,threat=0;
+  function paint(renderer,camera,dim){
+    if(!layer.veil.value)return;
+    layer.viewport.value.copy(dim);
+    const ratio=min(.68,545/dim.y);
+    film.setSize(max(1,Math.round(dim.x*ratio)),max(1,Math.round(dim.y*ratio)));
+    renderer.setRenderTarget(film);renderer.setClearColor(0,0);
+    renderer.render(backdrop,camera);
+    renderer.setRenderTarget(null);renderer.setClearColor(0x162735,1);
+  }
+  function tick(s,t,dir,flash,dive,hidden,death){
+    let index=0,threat=0,soft=0;
     if(!hidden&&death<2&&dive<.05){
       for(const m of s.monsters||[]){
-        const strength=m.alpha*(m.distant?light:1)*(1-ease(1.45,2,death));
-        if(strength<.012)continue;
-        const entry=pool[index++]||create(),{root,form,uniforms,arm}=entry;
-        const y=-.031*m.height+.72*sin(t*.61+m.id)+min(4,max(-2,water(s,m.x,m.z)*.14));
-        root.visible=true;
+        const strength=m.alpha*(1-ease(1.45,2,death));
+        if(strength<=0)continue;
+        const {form,uniforms,arm}=pool[index++]||create();
+        const y=-(m.distant?.278:.298)*m.height+1.27*sin(t*.16+m.id);
+        form.visible=true;
         form.position.set(m.x,y,m.z);
         form.rotation.y=Math.atan2(s.x-m.x,s.z-m.z);
-        form.scale.setScalar(m.height);
-        uniforms.time.value=t;uniforms.alpha.value=min(1,strength);
-        uniforms.flash.value=flash;
+        form.scale.set(1.32*m.height,m.height,.58*m.height);
+        uniforms.time.value=t;uniforms.alpha.value=strength;
+        uniforms.flash.value=flash;uniforms.flareDir.value.copy(dir);
         uniforms.aggression.value=m.phase!=='idle'?1:m.angered?.65:.03;
-        const current=death?{...m,progress:min(1,m.progress+death/(m.phase==='slam'?4:2.8))}:m;
+        const current=death&&m.phase!=='idle'?{...m,progress:min(1,m.progress+60*death/timing[m.phase].frames)}:m;
         arm.mesh.visible=m.phase!=='idle'&&current.progress<1;
-        if(arm.mesh.visible){arm.sweep(current,y,t);threat=m.phase==='scratch'?1:2}
-        seen=true;
+        if(arm.mesh.visible){arm.sweep(current,t);threat=m.phase==='scratch'?1:2}
+        soft=max(soft,m.distant?1:.56);
       }
     }
-    for(let i=index;i<pool.length;i++)pool[i].root.visible=false;
-    return {seen,threat};
-  };
+    for(let i=index;i<pool.length;i++){pool[i].form.visible=false;pool[i].arm.mesh.visible=false}
+    layer.veil.value=soft;
+    return {seen:index>0,threat};
+  }
+  return {paint,tick,layer};
 }

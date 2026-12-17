@@ -4,6 +4,7 @@ import * as T from 'three';
 import {paint,clamp} from './kit.js';
 
 const dimensions={
+  panel:[.341,.143,.396],surf:[.272,.113,.141],
   kayak:[.391,.174,.221],speed:[1.13,.515,.586],
   yacht:[1.814,.849,1.101],galleon:[2.132,1.213,1.217]
 };
@@ -64,7 +65,8 @@ function locate(book,root,hit) {
   // A second blow can pass through a previously lost panel or fitting.
   // Catch the adjacent bulwark or surviving deck, never a crew member.
   const match=book.pieces.some(part=>!part.free&&direct(part))?direct:
-    part=>part.key===rail||part.name==='salon'||part.name==='keel & cockpit sole'||part.name==='oaken keel & gun deck';
+    part=>part.key===rail||part.name==='salon'||part.name==='keel & cockpit sole'||part.name==='oaken keel & gun deck'||
+      (part.motion?.kind==='board'&&part.key==='core');
   for(const part of book.pieces) {
     if(part.free||part.person||!match(part))continue;
     part.node.traverseVisible(mesh=>{

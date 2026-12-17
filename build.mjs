@@ -1,3 +1,5 @@
+import {rules} from './server/rules.mjs';
+import {coopRules} from './server/coop-rules.mjs';
 import {build,transform} from 'esbuild';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -19,12 +21,25 @@ export async function generate(online=false,qa=false){
     target:'es2022',minify:true,legalComments:'inline',charset:'utf8',
     define:{__ONLINE__:JSON.stringify(online),__TEST_BUILD__:JSON.stringify(qa)}
   });
-  const css=await transform(read('src/shell.css')+'\n'+read('src/hud.css'),{minify:true,loader:'css',charset:'utf8'});
+  // Keep the first packet dedicated to the functional splash and progress.
+  // HUD and online styles need only arrive before the interactive surfaces.
+  const minify=text=>transform(text,{minify:true,loader:'css',charset:'utf8'});
+  const [css,hud]=await Promise.all([minify(read('src/shell.css')),
+    minify(read('src/hud.css')+(online?'\n'+read('src/coop.css'):''))]);
   const js=out.outputFiles[0].text.replace(/<\/script/ig,'<\\/script');
   const license='/* '+read('node_modules/three/LICENSE').trim()+' */\n';
-  const html=read('src/index.html').replace('/*CSS*/',()=>css.code)
-    .replace('@@COVER@@',art('squall')).replace('@@SKY@@',art('anvil'))
-    .replace('/*JS*/',()=>license+js).replace('<meta name="theme-color"', '<meta name="sc-simulation" content="'+['sim','galleon','encounters','catalog'].map(n=>sha(read('src/'+n+'.js')).slice(0,16)).join('-')+'">\n<meta name="theme-color"');
+  let skin=read('src/index.html');
+  if(online){
+    skin=skin.replace('<meta name="theme-color"', '<meta name="sc-cooperation" content="'+coopRules+'">\n<meta name="theme-color"')
+      .replace('<div id="padHint"',()=>read('src/coop.html')+'\n<div id="padHint"')
+      .replace('<span id="boardKind"></span>','<button id="rankScope" class="flat" title="切换历史榜范围">全历史 ▾</button><span id="boardKind" hidden></span>')
+      .replace('<button class="mode primary" id="challenge">','<button class="mode primary" id="crewGate"><i data-icon="helm"></i><span><strong>合作挑战</strong><small>同海求生，各自计时。一个人也能出航</small></span><i data-icon="right"></i></button>\n      <button class="mode secondary" id="challenge">')
+      .replace('<strong>挑战模式</strong><small>风浪渐强，巨浪不时袭来，按生存时间排名</small>','<strong>经典挑战</strong><small>独自迎战巨浪，按生存时间排名</small>');
+  }
+  const html=skin.replace('/*CSS*/',()=>css.code)
+    .replace('<canvas id="spritz"',()=>'<style>'+hud.code+'</style>\n<canvas id="spritz"')
+    .replace('@@COVER@@',art('maelstrom')).replace('@@SKY@@',art('anvil'))
+    .replace('/*JS*/',()=>license+js).replace('<meta name="theme-color"', '<meta name="sc-simulation" content="'+rules+'">\n<meta name="theme-color"');
   if(!online&&Buffer.byteLength(html)>5*1024*1024)throw Error('Offline artifact exceeds 5 MiB');
   if(!qa&&html.includes('window.testSea'))throw Error('QA bridge in production build');
   return html;
@@ -37,7 +52,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const online=await generate(true),offline=await generate(false);
   writeFileSync(resolve(output,'index.html'),online);
   writeFileSync(resolve(output,'index.html.gz'),gzipSync(Buffer.from(online),{level:9}));
-  const name=resolve(target,'深海挑战-Sea-Challenge.html');
+  const name=resolve(target,'克苏鲁冲浪模拟器.html');
   writeFileSync(name,offline);
   writeFileSync(name+'.pp-agent.json',JSON.stringify({presentation_mode:'web',sha256:sha(offline)}));
   console.log('web',Buffer.byteLength(online),sha(online),'offline',Buffer.byteLength(offline),sha(offline));

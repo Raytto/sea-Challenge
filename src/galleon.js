@@ -29,7 +29,7 @@ function notify(s,kind,slot,side=0){
 function crack(s,n,load,side,foreAft){
   const m=s.rig.masts[n];
   if(!m.hp)return;
-  m.hp=sat(fix(m.hp-load));
+  m.hp=sat(fix(m.hp-load/s.hardness));
   if(m.hp)return;
   const x=side||-sin(s.windHeading-s.heading)||.1;
   const z=foreAft+.1*(n-1);
@@ -42,7 +42,7 @@ function hurtCable(s,n,stress,kick){
   const g=s.rig.guns[n];
   if(g.out)return;
   if(!g.loose){
-    g.rope=sat(fix(g.rope-stress));
+    g.rope=sat(fix(g.rope-stress/s.hardness));
     if(g.rope>0)return;
     g.loose=true;
     notify(s,'rope',n,g.side);
@@ -64,8 +64,8 @@ function rollGuns(s,accel){
     if(!g.loose){
       const strain=abs(accel)*(.89+.11*row)*(accel*g.side<0?1.18:.75);
       const overload=max(0,strain-6.38);
-      const easeOff=.99-.62*s.brace;
-      if(overload>0)hurtCable(s,j,overload*overload*.0021*easeOff,accel*.17);
+      const easeOff=.99-.81*s.brace;
+      if(overload>0)hurtCable(s,j,overload*overload*.00138*easeOff,accel*.17);
       if(!g.loose){
         const swing=sat(accel*.008,-.16,.16)*(1.1-g.rope*.91);
         g.x=ease(g.x,g.side*2.25+swing,.56);
@@ -95,15 +95,15 @@ function rollGuns(s,accel){
     if(board.hp>0){
       // A heavy iron gun will rebound off sound oak at low speed. Lost
       // energy crushes planks. Subsequent hits can finish an existing split.
-      const loss=max(0,outSpeed*outSpeed-1.15)*.059;
+      const loss=max(0,outSpeed*outSpeed-1.15)*.059/s.hardness;
       const before=board.hp;
       board.hp=sat(fix(before-loss));
       if(loss>.11&&board.hp)notify(s,'plank',idx,side);
       if(!board.hp){
         rig.open++;
         const key=side<0?'port':'starboard';
-        s.parts[key]=fix(max(0,s.parts[key]-.19));
-        s.health=fix(max(0,s.health-.034));
+        s.parts[key]=fix(max(0,s.parts[key]-.19/s.hardness));
+        s.health=fix(max(0,s.health-.034/s.hardness));
         s.hit=max(s.hit,.44);
         notify(s,'hole',idx,side);
       }
@@ -154,7 +154,7 @@ export function rigMotion(s,lever,turn,wind,mask){
       risk=max(risk,m.load);
       const stress=max(0,m.load-.86);
       const tear=max(0,m.load-1.11)**1.45;
-      m.sail=fix(max(.12,m.sail-tear*.109/60));
+      m.sail=fix(max(.12,m.sail-tear*.109/60/s.hardness));
       // An overstressed rig can carry away without waiting for a crest.
       if(stress)crack(s,n,stress*stress*.36/60,-sin(angle),-.48*cos(angle));
       area+=coeff*m.area;
@@ -184,7 +184,7 @@ export function rigMotion(s,lever,turn,wind,mask){
   const lull=1-sat((abs(angle)-.18)/.73);
   // Remaining hands can row and trim in the lee of the wind. Losing a
   // sailor also removes one sixth of the sweeps' maximum force.
-  const oars=(lever>0?.165:lever<0?-.085:0)*able*(.6+.4*lull);
+  const oars=(lever>0?.17+.175*lull:lever<0?-.085:0)*able*(.6+.4*lull);
   const tackle=s.parts.drive>0?.71+.29*s.parts.drive:0;
   const power=fix(sat(thrust*tackle*(.68+.32*able)+oars,-.12,1.03));
   const list=fix(sat(Math.sign(sin(angle))*heel*.00135*(1-.65*s.brace),-.66,.66));
@@ -210,7 +210,7 @@ export function rigImpact(s,loss,angle,height,ratio){
     const exposure=(.137+.54*beam+.285*max(0,-face))*(.34+.66*m.area);
     const jolt=(.79+.21*cos(s._phase+2.64*n+s._next))*force*gathering;
     const fatigue=(jolt*exposure*(1-.70*s.brace)+.73*loss*m.area)*[1.96,.78,1.08][n];
-    m.sail=fix(max(.12,m.sail-fatigue*.24));
+    m.sail=fix(max(.12,m.sail-fatigue*.24/s.hardness));
     crack(s,n,fatigue,-lateral-.14*sin(s.windHeading-s.heading),face*.66);
   }
   for(let j=0;j<6;j++){
@@ -232,7 +232,9 @@ export function rigFlood(s){
   for(const p of r.panels)if(!p.hp){
     // The hole admits a surge only when the water rises to the damaged rail.
     const low=sat(-p.side*sin(s.roll)*1.3+s.flood*.64+abs(s.pitch)*.45+s.hit);
-    rate+=(.009+.081*low)*(1.37-.37*r.able/6);
+    // Splintering a reinforced port leaves a smaller effective aperture.
+    // A working pump can keep up with one intermittent breach, not a row.
+    rate+=(.005+.048*low)*(1.37-.37*r.able/6)/s.hardness;
   }
   r.flow=fix(rate);
   s.flood=fix(sat(s.flood+rate/60));

@@ -1,10 +1,11 @@
 import {boatTabs,highlight,time,el,set,icon,visible} from './navigation.js';
+import {avatar} from './coop-avatar.js';
 import {SHIPS} from './sim.js';
 
 // Offline pages keep a separate, page-lifetime table. An online server error
 // never masquerades as a successful submission to the public leaderboard.
 const cache={};
-let room,seq=0,pending=false,shown,previous,clockId;
+let scope='all',room,seq=0,pending=false,shown,previous,clockId;
 async function api(path,body){
   const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),body?12000:4800);
   try{
@@ -19,7 +20,7 @@ async function api(path,body){
 }
 export function randomSeed(){return crypto.getRandomValues(new Uint32Array(1))[0]}
 export function begin(id){
-  return __ONLINE__?api('start',{ship:id}):Promise.resolve({ticket:'offline',seed:randomSeed()});
+  return __ONLINE__?api('start',{ship:id,rules:document.querySelector('meta[name="sc-simulation"]').content}):Promise.resolve({ticket:'offline',seed:randomSeed()});
 }
 export function initBoard(ship){
   room=ship;
@@ -27,6 +28,11 @@ export function initBoard(ship){
   boatTabs('tabs',ship,refreshBoard);
   el('boardReload').onclick=()=>refreshBoard();
   if(__ONLINE__){
+    el('rankScope').onclick=()=>{
+      scope=scope==='all'?'classic':scope==='classic'?'rules':'all';
+      set('rankScope',({all:'全历史',classic:'经典',rules:'合作'})[scope]+' ▾');
+      pending=false;shown='';refreshBoard();
+    };
     document.addEventListener('visibilitychange',()=>{
       clearTimeout(clockId);
       if(!document.hidden&&!el('home').hidden)refreshBoard();
@@ -59,7 +65,14 @@ export async function refreshBoard(ship=room){
   set('boardTitle',SHIPS[ship].name+' · 船长');
   if(shown!==ship){shown=ship;previous=null;visible('syncError',false);if(__ONLINE__)note('正在读取航海记录…')}
   try{
-    const rows=__ONLINE__?(await api('board?ship='+ship)).rows:cache[ship]||[];
+    let rows;
+    if(!__ONLINE__)rows=cache[ship]||[];
+    else if(scope==='classic')rows=(await api('board?ship='+ship)).rows;
+    else{
+      const res=await fetch('/coop/v1/board?ship='+ship+'&scope='+scope,{cache:'no-store',signal:AbortSignal.timeout(4800)});
+      if(!res.ok)throw Error('联机榜暂不可用，可切换至经典榜');
+      rows=(await res.json()).rows;
+    }
     if(id!==seq)return;
     visible('syncError',false);
     reload.title='刷新排行榜 · 上次更新 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
@@ -67,10 +80,16 @@ export async function refreshBoard(ship=room){
     if(previous===snapshot)return;
     previous=snapshot;
     if(!rows.length){note('还没有记录，等你率先上榜');return}
-    el('ranks').replaceChildren(...rows.slice(0,10).map(({name,ticks},i)=>{
+    el('ranks').replaceChildren(...rows.slice(0,10).map((r,i)=>{
+      const {name=r.displayName,ticks=r.survivalTicks}=r;
       const row=document.createElement('div');row.className='row';
       for(const t of [String(i+1).padStart(2,'0'),name,time(ticks)]){
         const cell=document.createElement(row.childElementCount===2?'b':'span');cell.textContent=t;row.append(cell);
+      }
+      if(__ONLINE__){
+        const mid=row.children[1],text=document.createElement('em'),tag=document.createElement('small');
+        text.textContent=name;tag.textContent=r.source==='coop'?'合作':'经典';mid.className='homeName';
+        mid.replaceChildren(avatar(r.avatarId||0,23,r.avatarSetVersion||0),text,tag);
       }
       return row;
     }));

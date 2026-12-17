@@ -1,0 +1,43 @@
+<div id="voyageBar" hidden>
+  <div id="crewCount" data-coop-avoid></div>
+  <button id="crewCode" class="glass" title="复制六位房间码" data-coop-avoid></button>
+  <div id="trialClock" data-coop-avoid><span>试航 · 距出航</span> <b id="readyIn"></b><small>试航可互撞，出航时全船修复</small></div>
+  <button class="glass" id="timber" data-coop-avoid hidden></button>
+</div>
+<div id="deckWatch" hidden>
+  <div class="lookout" data-coop-avoid>
+    <div class="overline" id="watchTitle">满房观战</div>
+    <strong id="watchTime"></strong><span id="watchNote"></span>
+    <button id="watchExit" class="secondary">取消排队</button>
+  </div>
+  <section id="manifest" data-coop-avoid>
+    <header><strong id="rosterCount"></strong><button id="overhead" class="flat">全景</button></header>
+    <div id="shipRoll"></div>
+  </section>
+  <div class="watchHelp" data-coop-avoid>点名牌跟看　·　拖动环顾　·　滚轮缩放</div>
+</div>
+<div id="signal" role="status" hidden></div>
+<div class="full shade" id="harbor" hidden>
+  <section id="logbook">
+    <header class="crewSummary">
+      <div><div class="overline" id="crewShip"></div><h2 id="crewReason"></h2></div>
+      <strong id="survived"></strong>
+    </header>
+    <div id="crewStats"></div>
+    <div id="bothRanks">
+      <section><header><h3 id="nowRank">当局排名</h3><button id="watchAfter" class="flat">观战</button></header>
+      <div id="localList" class="crewList"></div><small id="roomPlace"></small></section>
+      <section><header><h3 id="globalRank">同船历史</h3><button id="scope" class="flat">全历史</button>
+      <button id="bothReload" title="刷新双榜" class="flat">刷新</button></header>
+      <div id="globalList" class="crewList"></div><small id="globalPlace"></small></section>
+    </div>
+    <div id="seal"><button id="postCoop" class="secondary">发布到全服榜</button><span id="publicHint"></span></div>
+    <div id="crewButtons"><button class="action primary" id="crewAgain">重新开始</button><button class="secondary" id="crewFilm">回看末段</button><button class="flat" id="crewHome">返回首页</button></div>
+  </section>
+</div>
+<div id="crewPlayback" hidden><span>航程回放</span><button class="secondary" id="crewSlow">原速</button><button class="secondary" id="crewFilmExit">返回结算</button></div>
+<div class="full shade" id="lostSea" hidden>
+  <section><div class="overline">CTHULHU SURF SIMULATOR</div><h2 id="lostTitle">重连失败</h2>
+  <p id="lostReason" role="alert"></p><button class="primary action" id="lostAgain">重新开始</button>
+  <button id="lostHome" class="flat action">返回首页</button></section>
+</div>

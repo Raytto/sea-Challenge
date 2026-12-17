@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {SHIPS,createSim,setMonsterLevel,step} from '../src/sim.js';
+import {SHIPS,createSim,setMonsterLevel,step,impactSea,updateWaves} from '../src/sim.js';
+
+import {timing,armRadius,whipPoint} from '../src/encounters.js';
 
 const ids=['galleon','yacht','kayak','speed'];
 const start=(id='speed',n=10,seed=2)=>{
@@ -31,11 +33,11 @@ test('sandbox / monster deployment and wave settings are independent',()=>{
     assert.equal(m.distant,n<4);
     assert.equal(m.aggressive,n>=4);
     if (m.distant) {
-      assert.ok(m.distance>=600 && m.distance<=760);
-      assert.ok(m.height>=265 && m.height<=340);
+      assert.ok(m.distance>=1700 && m.distance<=2100);
+      assert.ok(m.height>=1360 && m.height<=1520);
     } else {
-      assert.ok(m.height>=130 && m.height<=160);
-      assert.ok(m.range>=250 && m.range<=270 && m.slamRange>=211 && m.slamRange<=228);
+      assert.ok(m.height>=648 && m.height<=742);
+      assert.ok(m.range>=830 && m.range<=850 && m.slamRange>=791 && m.slamRange<=808);
     }
     assert.deepEqual([s.tick,s.x,s.z,s.level,s.health,s.intensity],saved);
     previous=m.distance;
@@ -53,27 +55,22 @@ test('sandbox / monster deployment and wave settings are independent',()=>{
   assert.deepEqual(ranked,before);
 });
 
-test('sandbox / a distant silhouette fades out before the ship reaches it',()=>{
-  const s=start('speed',3);
-  const first=s.monsters[0], x=first.x,z=first.z;
-  let fading=false,returned=false;
-  while (!s.dead && s.t<36) {
-    step(s,1);
-    for (const m of s.monsters) {
-      assert.ok(m.distant && m.distance>=480 && !m.aggressive);
-      if (m===first) {
-        assert.equal(m.x,x); assert.equal(m.z,z);
-        if (m.retiring && m.alpha<0.9) fading=true;
-      } else returned=true;
+test('sandbox / the same silhouette persists in the dark, past the old cutoff and behind the camera',()=>{
+  for (let level=1;level<=9;level++) {
+    const s=start('speed',level),m=s.monsters[0];
+    const anchor=[m.id,m.x,m.z];
+    for(const [distance,heading] of [[1200,0],[509,0],[1105,Math.PI],[2412,1.8]]){
+      s.z=m.z+distance;s.x=m.x;s.heading=heading;
+      sailTo(s,s.tick+168,0);
+      assert.equal(s.monsters.length,1);
+      assert.equal(s.monsters[0],m);
+      assert.deepEqual([m.id,m.x,m.z],anchor);
+      assert.ok(!m.retiring && !m.chasing && m.alpha===1);
     }
+    if(level<4)assert.equal(s.strike,null);
+    setMonsterLevel(s,0);
+    assert.equal(s.monsters.length,0);
   }
-  assert.ok(fading && returned);
-  assert.equal(s.strike,null);
-  const stationary=start('speed',9), m=stationary.monsters[0];
-  const anchor=[m.x,m.z];
-  sailTo(stationary,550,0);
-  assert.equal(m.chasing,false);
-  assert.deepEqual([m.x,m.z],anchor);
 });
 
 function verifyContact(s) {
@@ -104,7 +101,7 @@ test('a scratch, a committed course and an independently locked overhead blow',(
     step(s,1);
     assert.equal(m.phase,'scratch');
     assert.equal(m.progress,0);
-    sailTo(s,150);
+    sailTo(s,227);
     assert.equal(s.strike,null);
     step(s,1);
     verifyContact(s);
@@ -121,13 +118,13 @@ test('a scratch, a committed course and an independently locked overhead blow',(
       assert.ok(s.strike.localZ>=-0.409 && s.strike.localZ<=1.393);
       assert.ok(Math.abs(s.strike.localX-1.79*s.strike.side)<1e-6);
     }
-    sailTo(s,216);
+    sailTo(s,312);
     assert.equal(m.phase,'slam');
     assert.ok(m.angered && !m.locked);
-    sailTo(s,276);
+    sailTo(s,474);
     assert.ok(m.locked);
     const aim=[m.targetX,m.targetZ];
-    sailTo(s,395);
+    sailTo(s,611);
     assert.deepEqual([m.targetX,m.targetZ],aim);
     const wave=s.event;
     assert.equal(wave.kind,'impact');
@@ -136,46 +133,55 @@ test('a scratch, a committed course and an independently locked overhead blow',(
     assert.equal(s.event,wave);
     assert.equal(s.strike.kind,'slam');
     assert.equal(s.strike.monsterId,s.strikes[0].monsterId);
-    assert.ok(s.strike.loss>s.strikes[0].loss*5 && s.parts.bow===0);
-    if (s.rig) assert.ok(!s.rig.masts[0].hp && s.strike.rigIndex===0);
-    if (s.cabin) assert.ok(!s.cabin.arch && s.strike.cabinPart==='arch');
-    if (id==='speed') assert.ok(s.dead && s.reason.includes('克苏鲁'));
+    assert.ok(s.strike.loss>s.strikes[0].loss*25 && s.parts.bow<.48 && s.parts.bow>0);
+    if (s.rig) assert.ok(s.rig.masts[0].hp<.46 && s.strike.rigIndex===0);
+    if (s.cabin) assert.ok(s.cabin.arch<.5 && s.strike.cabinPart==='arch');
+    assert.ok(!s.dead && s.health>.45,'a fresh, reinforced vessel survives this one blow');
+    if(id==='speed'){
+      const stressed=sailTo(start(id),611);
+      stressed.health=.32;
+      step(stressed,1);
+      assert.ok(stressed.dead && stressed.reason.includes('克苏鲁'));
+    }
   }
 });
 
 test('different headings expose the fore, main and mizzen masts respectively',()=>{
-  for (const [index,turn] of [396,155,50].entries()) {
+  for (const [index,turn] of [612,375,315].entries()) {
     const s=sailTo(start('galleon'),turn);
-    sailTo(s,396,9);
+    sailTo(s,612,9);
     assert.equal(s.strike.rigIndex,index);
-    assert.equal(s.rig.masts[index].hp,0);
-    assert.equal(s.rig.masts.filter(m=>m.hp).length,2);
+    assert.ok(s.rig.masts[index].hp<.59 && s.rig.masts[index].hp>0);
+    assert.equal(s.rig.masts.filter(m=>m.hp>.95).length,2);
     assert.equal(s.strike.localZ,s.rig.masts[index].z);
-    assert.ok(s.rig.events.some(e=>e.kind==='mast'&&e.slot===index));
+    const weaker=start('galleon');
+    weaker.rig.masts[index].hp=.23;
+    sailTo(weaker,turn);sailTo(weaker,612,9);
+    assert.ok(weaker.rig.events.some(e=>e.kind==='mast'&&e.slot===index));
   }
 });
 
-test('pursuit alone never triggers a hammer, while a turn or a brace can save the ship',()=>{
+test('pursuit alone never triggers a heavy whip, while a turn or a brace can save the ship',()=>{
   const idle=sailTo(start('speed'),1400,0);
   assert.deepEqual(idle.strikes.map(e=>e.kind),['scratch']);
   const saved=structuredClone(idle.strike);
   setMonsterLevel(idle,0);
   sailTo(idle,1600,1);
   assert.deepEqual(idle.strike,saved);
-  const fast=sailTo(start('speed'),295);
+  const fast=sailTo(start('speed'),492);
   assert.ok(fast.monsters[0].locked);
-  sailTo(fast,396,9);
+  sailTo(fast,612,9);
   assert.ok(fast.monsters[0].missed && !fast.dead);
   for (const id of ids) {
-    const s=sailTo(start(id),237);
-    const turning=sailTo(structuredClone(s),396,9);
+    const s=sailTo(start(id),455);
+    const turning=sailTo(structuredClone(s),612,9);
     if (id!=='galleon') {
       assert.ok(turning.monsters[0].missed && !turning.dead);
       assert.deepEqual(turning.strikes.map(e=>e.kind),['scratch']);
     }
-    sailTo(s,340);
-    const exposed=sailTo(structuredClone(s),396);
-    sailTo(s,396,17);
+    sailTo(s,556);
+    const exposed=sailTo(structuredClone(s),612);
+    sailTo(s,612,17);
     assert.ok(!s.dead && s.health>0.70 && s.parts.bow>0);
     assert.ok(s.strike.braced && s.strike.loss<exposed.strike.loss*0.32);
     if (s.rig) assert.ok(s.rig.masts.every(m=>m.hp>0));
@@ -188,27 +194,27 @@ test('outward current keeps even a planing speedboat offshore and leaves a later
     const s=start(id);
     let most=0,near=Infinity;
     while(!s.dead && s.t<60) {
-      step(s,s.tick>=340 && s.tick<409 ? 17 : 1);
+      step(s,s.tick>=556 && s.tick<625 ? 17 : 1);
       for (const m of s.monsters) {
         const d=separation(s,m);
-        assert.ok(d>175 && Math.abs(d-m.distance)<0.00001);
+        assert.ok(d>750 && Math.abs(d-m.distance)<0.00001);
         most=Math.max(most,m.current);
         near=Math.min(near,d);
       }
     }
-    assert.ok(most>0.7 && near<200,id);
+    assert.ok(most>0.7 && near<780,id);
   }
 });
 
 // This 10 Hz pilot sees only the instruments and the creature's animation.
 // Reproduce the 3- and 5-minute camera checks with a standard ranked run:
-// createSim('yacht',3), sample this helm every six ticks and hold in between.
+// createSim('yacht',21), sample this helm every six ticks and hold in between.
 function helm(s) {
   const d=s.waveHeading-s.heading-s.yawRate*(SHIPS[s.id].yawLag+0.06);
   const turn=Math.atan2(Math.sin(d),Math.cos(d));
   const defend=s.monsters.some(m=>
-    (m.phase==='slam' && m.progress>0.685 && m.progress<0.76) ||
-    (m.phase==='scratch' && m.progress>0.56 && m.progress<0.65 && s.eta>1.45));
+    (m.phase==='slam' && m.progress>0.672 && m.progress<0.748) ||
+    (m.phase==='scratch' && m.progress>0.62 && m.progress<0.72 && s.eta>1.45));
   const target=s.optimal*(s.eta<0.7 ? 1.012 : s.eta<2.3 ? 1.09 : 1.055);
   return (s.speed<target ? 1 : 0) | (s.eta<0.24 || defend ? 16 : 0)
     | (turn< -0.038 ? 4 : turn>0.038 ? 8 : 0);
@@ -231,12 +237,12 @@ test('a fresh timed brace earns a reduction that holding and tapping never grant
   for (const control of [()=>true,s=>s.tick%30<17,s=>s.eta<0.8]) {
     const repeated=compare(control);
     assert.ok(repeated.quality.every(f=>f===0));
-    assert.ok(fresh.s.health>repeated.s.health+0.06);
+    assert.ok(fresh.s.health>repeated.s.health+.06/fresh.s.hardness);
   }
 });
 
 test('ranked / a real five-minute run sees distant, rising, stationary and chasing creatures',()=>{
-  const s=createSim('yacht',3),inputs=[],marks=[];
+  const s=createSim('yacht',21),inputs=[],marks=[];
   let mask=0,watch=false,chase=0,both=0,precise=0;
   while (!s.dead && s.t<550) {
     if (!(s.tick%6)) {
@@ -277,4 +283,55 @@ test('ranked / a real five-minute run sees distant, rising, stationary and chasi
     step(replay,inputs[index][1]);
   }
   assert.deepEqual(replay,s);
+});
+
+test('one material coordinate controls radius, contact position, velocity and damage',()=>{
+  for(const ship of ids){
+    const s=start(ship), m=s.monsters[0];
+    for(const tick of [228,612]){
+      sailTo(s,tick);
+      const h=s.strike,pt=whipPoint(m,h.contactU,{});
+      assert.equal(s.tick,h.tick);
+      assert.ok(Math.abs(h.radius-armRadius(m,h.contactU))<.00001);
+      assert.ok(armRadius(m,.998)<.1 && armRadius(m,.1)>26);
+      for(const k of ['x','y','z'])assert.ok(Math.abs(pt[k]-h[k])<.0001);
+      const at=timing[m.phase];
+      const down=u=>whipPoint({...m,progress:(at.contact-u)/at.frames},m.contactU,{}).y;
+      const period=m.phase==='slam'?36:27;
+      const speed=(down(period+1)-down(period-1))*30;
+      assert.ok(speed>230&&speed<330,'descending segment approaches at '+speed+' m/s');
+    }
+    const [graze,core]=s.strikes;
+    assert.ok(graze.radius<.75&&graze.loss<.04);
+    assert.ok(core.radius>5.5&&core.loss*s.hardness>1&&!s.dead);
+  }
+});
+
+test('a missed sweep still launches three radial crests, increasing with force and dying away',()=>{
+  const s=sailTo(sailTo(start('speed'),455),612,9);
+  const hit=s.splashes.at(-1);
+  assert.equal(hit.kind,'slam');
+  assert.equal(hit.hit,false);
+  assert.ok(hit.power>s.splashes[0].power);
+  assert.ok(Math.hypot(hit.x-s.x,hit.z-s.z)>4);
+  const w={...s,splashes:[hit]};
+  const packet=(power,t)=>{
+    const a={...w,_clock:w.t+t,splashes:[{...hit,power}]};
+    const height=u=>impactSea(a,hit.x+(12+8*power)*t-(3.3+3.8*power)*u,hit.z);
+    return [0,1,2,3,4].map(height);
+  };
+  const [a,b,c,d,e]=packet(hit.power,2.15);
+  assert.ok(a>c&&c>e&&e>0&&b<0&&d<0);
+  assert.ok(a>3*packet(.02,2.15)[0]);
+  assert.deepEqual(packet(1,8),[0,0,0,0,0]);
+  const ctrl=structuredClone(s);ctrl.splashes=[];
+  let heel=0,depth=0;
+  for(let i=0;i<130;i++){
+    step(s,9);step(ctrl,9);
+    heel=Math.max(heel,Math.abs(s.roll-ctrl.roll));
+    depth=Math.max(depth,Math.abs(s.y-ctrl.y));
+  }
+  assert.ok(heel>.04&&depth>.22,'buoyancy sees the wave even after a dodge');
+  const u=updateWaves({},s).uWash.value;
+  assert.equal(u[3],Math.fround(hit.power));
 });

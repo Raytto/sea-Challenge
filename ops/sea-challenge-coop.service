@@ -1,0 +1,37 @@
+[Unit]
+Description=Sea Challenge cooperative rooms and standings
+After=network.target sea-challenge.service
+
+[Service]
+Type=simple
+User=sea-challenge
+Group=sea-challenge
+WorkingDirectory=@@APP_DIR@@/current
+ExecStart=/usr/bin/node coop-server.mjs
+Environment=PORT=18744
+Environment=COOP_DB=/srv/data/sea-challenge/coop.sqlite
+Environment=COOP_DRAIN=/srv/data/sea-challenge/no-new-rooms
+Environment=CLASSIC_DB=/srv/data/sea-challenge/records.sqlite
+Environment=TRUST_PROXY=1
+Environment=PUBLIC_ORIGIN=https://sc.pangruitao.com
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+ReadWritePaths=/srv/data/sea-challenge
+TasksMax=64
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

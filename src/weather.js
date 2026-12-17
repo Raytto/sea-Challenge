@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {oldOnes} from './cthulhu.js';
-import {water} from './sim.js';
+import {water,breakerAt} from './sim.js';
 const {sin,cos,min,max,abs,random:r}=Math;
 function softDot(){
   const c=document.createElement('canvas');c.width=c.height=64;
@@ -43,16 +43,16 @@ function rainLines(scene,n){
   }
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.BufferAttribute(pos,3));g.setAttribute('endPoint',new T.BufferAttribute(tail,1));
-  const u={rainTime:{value:0},rainLevel:{value:0},rainFlash:{value:0}};
+  const u={drift:{value:new T.Vector3()},wind:{value:new T.Vector3()},rainLevel:{value:0},rainFlash:{value:0}};
   const mat=new T.ShaderMaterial({uniforms:u,
     transparent:true,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false,
     vertexShader:`
-      attribute float endPoint;uniform float rainTime,rainLevel,rainFlash;
+      attribute float endPoint;uniform float rainLevel,rainFlash;
+      uniform vec3 drift,wind;
       varying float tint;
       void main(){
         vec3 region=vec3(42.,25.,42.);
-        vec3 wind=vec3(-4.-8.*rainLevel,-24.,4.);
-        vec3 p=mod(position*region+wind*rainTime-cameraPosition,region)-region*.5;
+        vec3 p=mod(position*region+drift-cameraPosition,region)-region*.5;
         float depth=length(p);
         tint=(.048+rainFlash*.088)*rainLevel*(.24+.77*endPoint)*smoothstep(.68,3.,depth)*(1.-smoothstep(10.,23.,depth));
         p+=wind*(endPoint*.027+.005)*(.47+position.x);
@@ -61,9 +61,12 @@ function rainLines(scene,n){
     fragmentShader:`varying float tint;void main(){gl_FragColor=vec4(.73,.87,1.,tint);}`
   });
   const mesh=new T.LineSegments(g,mat);scene.add(mesh);mesh.frustumCulled=false;
-  return (t,intensity,flash,dive)=>{
+  return (dt,intensity,flash,dive,heading)=>{
     mesh.visible=dive<.01&&intensity>.11;
-    u.rainTime.value=t;u.rainLevel.value=intensity*1.58;u.rainFlash.value=flash;
+    const speed=4+14*intensity;
+    u.wind.value.set(-sin(heading)*speed,-24,cos(heading)*speed);
+    u.drift.value.addScaledVector(u.wind.value,dt);
+    u.rainLevel.value=intensity*1.58;u.rainFlash.value=flash;
   };
 }
 
@@ -92,9 +95,9 @@ function surfMist(scene,small){
     const i=cursor;cursor=(cursor+1)%count;pos.set([x,y,z],i*3);vel.set([dx,dy,dz],i*3);
     size[i]=scale;life[i]=ttl;age[i]=0;
   }
-  let impact=-1,oldStrike=-1,oldDeath=0,previous=null;
+  let impact=-1,oldRoll=-1,oldStrike=-1,oldDeath=0,previous=null;
   return (s,h,cam,dt,t,dive,death,flash,px)=>{
-    if(previous!==s){life.fill(0);impact=-1;oldStrike=-1;oldDeath=0;previous=s}
+    if(previous!==s){life.fill(0);impact=-1;oldRoll=-1;oldStrike=-1;oldDeath=0;previous=s}
     ua.pix.value=px;ua.drowned.value=dive;ua.burst.value=flash;
     const power=min(1,abs(s.speed)/h.maxSpeed),fx=sin(s.heading),fz=-cos(s.heading);
     const under=dive>.02;
@@ -120,15 +123,25 @@ function surfMist(scene,small){
         birth(x,water(s,x,z)+.08,z,-fz*v+fx*s.speed*.32,r()*7.2*spray+1,fx*v+fz*s.speed*.32,
           (.05+Math.pow(r(),3)*.63)*spray,.22+r()*.88);
       }
-      const strike=s.strike;
+      const lip=s.breaker;
+      if(!under&&lip&&lip.tick!==oldRoll&&s.tick-lip.tick<15){
+        oldRoll=lip.tick;
+        for(let i=0;i<(small?95:223);i++){
+          const spread=(r()-.5)*h.beam*1.12;
+          birth(lip.x+spread,lip.y+.4+r(),lip.z+r()*1.4,
+            -sin(s.windHeading)*7+spread*3,1+r()*10,5+cos(s.windHeading)*9,
+            (.08+r()**2*.98)*(.7+3*lip.force),.28+.67*r());
+        }
+      }
+      const strike=s.splashes.at(-1);
       if(!under&&strike&&strike.tick!==oldStrike&&s.tick-strike.tick<20){
         oldStrike=strike.tick;
-        const strength=strike.kind==='slam'?1:.43;
+        const strength=.49+.74*strike.power;
         const n=(small?170:375)*strength;
         for(let j=0;j<n;j++){
           const a=r()*Math.PI*2,base=r()*(1.5+strength*2.3),v=(3+r()*9)*strength;
           const x=strike.x+cos(a)*base,z=strike.z+sin(a)*base;
-          birth(x,Math.max(water(s,x,z),strike.y-r()*2),z,
+          birth(x,water(s,x,z)+.35*r(),z,
             cos(a)*v-2,(6+17*r())*strength,sin(a)*v,
             (.08+r()**2*1.65)*strength,.39+r()*.96);
         }
@@ -146,9 +159,11 @@ function surfMist(scene,small){
         nextWhite=t+.036;
         for(let j=0;j<(small?13:30);j++){
           const x=cam.position.x+(r()-.5)*422;
-          const z=s._next*264-s._scroll-36*sin(.024*x+s._wave.a)-4.2*sin(.047*x+s._wave.b);
-          const y=water(s,x,z);
-          birth(x,y-.31,z,-5-6*r(),r()*9+1,19+r()*8,(2+r()*6)*(.43+.6*s.intensity),.8+.68*r());
+          const crest=breakerAt(s,x);
+          const falling=crest.roll>.28&&j%3===0;
+          const z=falling?crest.nose:crest.z+.31*crest.reach;
+          const y=falling?crest.tip:(crest.high??water(s,x,z))+.26*crest.reach;
+          birth(x,y-.31,z,-sin(s.windHeading)*(8+7*r()),r()*9+1,15+cos(s.windHeading)*(7+r()*8),(2+r()*6)*(.43+.6*s.intensity),.8+.68*r());
         }
       }
     }
@@ -165,32 +180,31 @@ function surfMist(scene,small){
 
 export function createWeather(scene,small){
   const rain=rainLines(scene,small?3400:6700),mist=surfMist(scene,small),bolt=thunderbolt(scene),kraken=oldOnes(scene);
-  let countdown=2.8,elapsed=10,dir=new T.Vector3(),glimpse=false,found=false;
+  let countdown=2.8,elapsed=10,dir=new T.Vector3(),found=false;
   const sight=new T.Vector3();
-  return {reset(){countdown=2.25;found=glimpse=false;elapsed=10},tick(s,h,cam,dt,t,dive,death,px,quiet,hidden){
+  return {layer:kraken.layer,paint:kraken.paint,reset(){countdown=2.25;found=false;elapsed=10},tick(s,h,cam,dt,t,dive,death,px,quiet,hidden){
     elapsed+=dt;countdown-=dt;
-    const shade=!hidden&&s.monsters?.find(m=>m.distant&&!m.retiring);
-    if(s.intensity<.23&&!shade){countdown=1.45;elapsed=6}
+    const creatures=hidden?[]:s.monsters;
+    const shade=creatures.find(m=>m.distant&&!m.retiring);
+    if(s.intensity<.23&&!creatures.length){countdown=1.45;elapsed=6}
     if(countdown<=0&&dt>0&&!s.dead){
-      const creature=shade||s.monsters?.find(m=>!m.retiring);
+      const creature=shade||creatures.find(m=>!m.retiring);
       const lit=creature&&!hidden&&(!found||r()>.42);
       cam.getWorldDirection(sight);
       const pan=Math.atan2(sight.x,-sight.z);
       const bearing=lit?Math.atan2(creature.x-cam.position.x,cam.position.z-creature.z):pan;
-      glimpse=!!(lit&&shade);
-      found ||= glimpse;
-      const angle=bearing+(lit?-.265:(r()-.5)*1.36);
+      found ||= !!lit;
+      const angle=bearing+(lit?-.31:(r()-.5)*1.36);
       const d=lit?max(428,creature.distance+82):366;
       dir.set(sin(angle),.43,-cos(angle)).normalize();
-      bolt.generate(cam.position.x+dir.x*d*1.09,cam.position.z+dir.z*d*1.09,min(2.04,d/365));
+      bolt.generate(cam.position.x+dir.x*d*1.09,cam.position.z+dir.z*d*1.09,min(7.8,d/385));
       elapsed=0;countdown=5.8+r()*5.7-s.intensity*3.2;
     }
     const glow=(quiet?.16:1.)*min(1,Math.exp(-elapsed*4.8)+.53*Math.exp(-abs(elapsed-.24)*26)+.24*Math.exp(-abs(elapsed-.33)*19));
-    const flash=glow*(.46+s.intensity*.58);
+    const flash=glow*(.56+s.intensity*.49);
     bolt.sync(flash);
-    const light=glimpse?min(1,Math.exp(-elapsed*1.62)*4.6):0;
-    const {seen,threat}=kraken(s,t,light,flash,dive,hidden,death);
-    rain(t,s.intensity,flash,dive);mist(s,h,cam,dt,t,dive,death,flash,px);
+    const {seen,threat}=kraken.tick(s,t,dir,flash,dive,hidden,death);
+    rain(dt,s.intensity,flash,dive,s.windHeading);mist(s,h,cam,dt,t,dive,death,flash,px);
     return {flash,dir,bolt:elapsed===0,beast:seen,threat};
   }};
 }

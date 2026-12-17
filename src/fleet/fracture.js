@@ -39,7 +39,7 @@ function hinge(p,d,progress,lean,slip) {
 // already solved by the fixed-step model uses its exact last joint pose.
 export function fracture(p,s,dt,hp) {
   const d=p.motion;
-  if(!d) return hp<=0;
+  if(!d||d.kind==='board') return hp<=0;
   if(d.kind==='rig') {
     if(d.rig==='mast') {
       const m=s.rig?.masts?.[d.index];
@@ -89,6 +89,12 @@ export function launch(p,s,root,center,v,spin,mass) {
   }
   const q=root.quaternion;
   const item=d.kind==='rig', sgn=p.side||signed(d.side,s)||fallSide(s);
+  if(d.kind==='board') {
+    const z=p.key==='bow'?-1:p.key==='stern'?1:0;
+    v.add(travel.set(z?.26*sgn:sgn*1.32,.91,1.62*z).applyQuaternion(q));
+    spin.add(axis.set(2.54*z,sgn*.67,-1.37*sgn).applyQuaternion(q));
+    return;
+  }
   if(item&&d.rig==='mast') {
     const m=s.rig?.masts?.[d.index];
     if(!m) return;

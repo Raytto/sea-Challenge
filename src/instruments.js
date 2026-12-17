@@ -1,3 +1,5 @@
+import {timing} from './encounters.js';
+import {isBoard} from './catalog.js';
 // All messages below are derived from live simulated events, including during review.
 const names=['前桅','主桅','后桅'],sails=['前帆','主帆','后帆'];
 const extra={table:'甲板桌',bench:'长沙发',seats:'座椅',arch:'雷达架',glass:'舷窗',roof:'飞桥顶棚'};
@@ -61,6 +63,11 @@ export function locateDamage(s,hull,project,label){
     msg=strike+(a.tick===tick&&msg?' · '+msg:'');
     x=a.localX;y=a.localY;z=a.localZ;tick=a.tick;
   }
+  const lip=s.breaker;
+  if(lip&&lip.tick>tick){
+    tick=lip.tick;msg='卷浪拍中'+label(s.id,lip.part)+(lip.broken?' · 破裂':'');
+    x=lip.localX;y=lip.localY;z=lip.localZ;
+  }
   const age=s.tick-tick;
   if(tick<0||age>101||!msg){text(badge,'');return}
   const [left,top]=project(x,y,z);
@@ -72,6 +79,10 @@ export function locateDamage(s,hull,project,label){
 
 export function shipDebrief(s,detail=false){
   const c=s.cabin,r=s.rig;
+  if(isBoard(s.id)){
+    const stats=(s.id==='surf'?'平衡 ':'抓握 ')+pct(s.balance)+'　板身 '+pct(s.health);
+    return detail?'<p class="debrief">'+stats+'</p>':stats;
+  }
   if(!c&&!r)return '';
   let result;
   if(c){
@@ -96,8 +107,17 @@ export function assist(s,urgent){
     return '按住'+key+'，向'+sign(s.capsizing)+'打舵 · '+pct(c.rescue);
   }
   const arm=s.monsters?.find(m=>m.phase!=='idle'&&!m.retiring);
-  if(arm?.phase==='slam'&&arm.progress<.748)return arm.progress>.52?'重击将至，立即压舱':'触须高举，转向避让';
-  if(arm?.phase==='scratch'&&arm.progress<.62)return '触须逼近，转向远离';
+  if(arm){
+    const until=timing[arm.phase].contact-(s.tick-arm.started);
+    if(until>0 && arm.phase==='slam')return until<=51?'重击将至，立即'+(s.id==='surf'?'蹲稳':s.id==='panel'?'抓牢':'压舱'):'触须高举，转向避让';
+    if(until>0)return '触须逼近，转向远离';
+    if(arm.missed&&until>-76)return '躲过直击，留意余浪';
+  }
+  if(isBoard(s.id)){
+    if(s.balance<.35)return s.id==='surf'?'重心不稳，松开转向并蹲低':'快脱手了，抓牢板沿';
+    if(!urgent&&s.id==='surf'&&s.stance>.65&&Math.abs(s.lean)>.53)return '小幅转向，保持平衡';
+    return '';
+  }
   if(urgent)return '';
   if(c&&c.flow>.023)return '客舱进水，避免横浪';
   if(!r)return '';
@@ -119,11 +139,12 @@ export function orders(s,pad){
   byId('deckHelp').innerHTML=key(bind[0])+'前帆　'+key(bind[1])+'主帆　'+key(bind[2])+'后帆　'+key(pad?'RT / LT':'W S')+'整体收放';
   if(!s)return;
   byId('winches').hidden=!s.rig;
-  const power=s.id==='sail'||s.rig?'张帆 / 收帆':s.id==='kayak'?'划桨 / 倒划':'加速 / 减速';
+  const power=isBoard(s.id)?'划水 / 倒划':s.id==='sail'||s.rig?'张帆 / 收帆':s.id==='kayak'?'划桨 / 倒划':'加速 / 减速';
   byId('steering').innerHTML=(pad?key('左摇杆'):key('A')+key('D'))+' 转向';
   byId('throttle').innerHTML=(pad?key('RT')+key('LT'):key('W')+key('S'))+' '+power;
-  text(byId('guide'),pad?'右摇杆 环顾　 按下回正　 Y 视角　 Menu 暂停'+(s.level?'　 LB 换船　 X 风浪　 RB 克苏鲁':''):
-    '拖动 环顾　 R 回正　 C 视角'+(s.level?'　 P 暂停　 Esc 选船　 K 克苏鲁':'　 Esc 暂停'));
+  const crew=s.seatId?'　'+(pad?'X':'F')+' 标记浮木':'',sandbox=!s.seatId&&s.level;
+  text(byId('guide'),pad?'右摇杆 环顾　 按下回正　 Y 视角　 Menu '+(crew?'菜单':'暂停')+(sandbox?'　 LB 换乘　 X 风浪　 RB 克苏鲁':crew):
+    '拖动 环顾　 R 回正　 C 视角'+(sandbox?'　 P 暂停　 Esc 选载具　 K 克苏鲁':crew?crew+'　 Esc 菜单':'　 Esc 暂停'));
   for(const b of winches)b.disabled=false;
 }
 export function equipment(s){
@@ -147,6 +168,8 @@ export function equipment(s){
     }
     text(e,'水手 '+r.able+'/6　炮 '+r.guns.filter(g=>!g.out).length+'/6'+(r.open?'　破口 '+r.open:''));
   }else if(c)text(e,'客舱 '+pct(c.water)+'　浮力 '+pct(c.reserve));
+  else if(s.id==='surf')text(e,(s.stance>.68?'站立':s.stance>.15?'起身':'趴板')+'　平衡 '+pct(s.balance));
+  else if(s.id==='panel')text(e,'双人　抓握 '+pct(s.balance));
   else if(s.id==='sail')text(e,'帆面 '+pct(s.throttle)+'　'+sign(Math.sin(s.windHeading-s.heading))+'舷风');
   else text(e,'');
 }

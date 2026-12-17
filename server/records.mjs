@@ -1,3 +1,4 @@
+import { rules } from './rules.mjs';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { accessSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -29,7 +30,7 @@ function checkShip(ship) {
   check(typeof ship === 'string' && playable.includes(ship), 400, '请选择一种有效船型');
 }
 
-function normalizeName(value) {
+export function normalizeName(value) {
   const message = '昵称限 1 至 12 字，首字用文字或数字，可含空格、点、短横线和下划线';
   check(typeof value === 'string' && value.length <= 64 && !/[\p{C}\p{Default_Ignorable_Code_Point}]/u.test(value), 400, message);
   const name = value.normalize('NFKC').trim().replace(/ +/g, ' ');
@@ -122,8 +123,9 @@ export function openRecords(filename, clock = Date.now) {
     return { ship, rows: sql.top.all(ship) };
   }
 
-  function start({ ship }) {
+  function start({ ship, rules: version }) {
     checkShip(ship);
+    check(version === rules, 409, '海况规则已更新，请刷新页面后再开始挑战。');
     const now = clock();
     if (now >= nextSweep) {
       sql.expire.run(now - LIFETIME);

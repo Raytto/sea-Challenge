@@ -33,8 +33,14 @@ test('The splash is available before any large image or script on slow links',as
   const bundle=html.indexOf('<script>');
   assert.ok(first>0&&first<sky&&sky<bundle);
   const early=html.slice(0,first);
-  assert.match(early,/<h1>深海挑战<\/h1>/);
+  assert.match(early,/<h1>克苏鲁冲浪模拟器<\/h1>/);
+  assert.equal((html.match(/<h1>克苏鲁冲浪模拟器<\/h1>/g)||[]).length,2);
+  assert.match(early,/<title>克苏鲁冲浪模拟器<\/title>/);
+  assert.doesNotMatch(html,/深海挑战|SEA CHALLENGE/i);
   assert.match(early,/id="loadBar"/);
+  assert.match(early,/id="percent"/);
+  assert.match(early,/V1\.1/);
+  assert.match(early,/cover by GPT<br>design by PP/);
   assert.match(early,/载入风暴画面/);
   assert.match(early,/载入航行系统/);
   assert.ok(gzipSync(early).length<14*1024);
@@ -53,6 +59,7 @@ test('Elapsed time is truncated to centiseconds and rolls across minutes',()=>{
   assert.equal(time(0),'00:00.00');assert.equal(time(59),'00:00.98');
   assert.equal(time(3599),'00:59.98');assert.equal(time(3600),'01:00.00');
   assert.equal(time(9156),'02:32.60');
+  assert.equal(time(216000),'01:00:00.00');
 });
 test('Nickname validation keeps Chinese names and rejects invalid forms',()=>{
   assert.equal(validateName('  破浪   者·０１ '),'破浪 者·01');

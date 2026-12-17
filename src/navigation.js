@@ -1,5 +1,5 @@
 import {SHIPS} from './sim.js';
-import {playable} from './catalog.js';
+import {playable,isBoard} from './catalog.js';
 import {equipment,orders,locateDamage,shipDebrief,assist} from './instruments.js';
 export const el=id=>document.getElementById(id),set=(id,t)=>{const e=el(id);if(e.textContent!==t)e.textContent=t};
 export const ships=playable,knots=1.943844;
@@ -7,10 +7,13 @@ export function visible(id,show=true){el(id).hidden=!show}
 export function icon(name){return '<i data-icon="'+name+'"><svg aria-hidden="true"><use href="#'+name+'"></use></svg></i>'}
 export function time(ticks){
   const hundredths=Math.floor(ticks*100/60),two=n=>String(n).padStart(2,'0');
-  return two(Math.floor(hundredths/6000))+':'+two(Math.floor(hundredths/100)%60)+'.'+two(hundredths%100);
+  const hours=Math.floor(hundredths/360000);
+  return (hours?two(hours)+':':'')+two(Math.floor(hundredths/6000)%60)+':'+two(Math.floor(hundredths/100)%60)+'.'+two(hundredths%100);
 }
 export const seas=['微澜','轻浪','中浪','涌浪','大浪','狂浪','怒涛','风暴','滔天','深渊巨浪'];
 const paths={
+  panel:'M6 20H50L56 17 58 21 66 20 60 26 48 28H15ZM15 19 21 14 38 13 46 17 42 20M39 14a4 4 0 1 1 7 0M33 15l-6 4M58 16q8 0 9 6m-2-7a3.5 3.5 0 1 1 6 0M2 29q5-3 10 0t10 0m37-1q4-3 8 0t10 0',
+  surf:'M8 26Q33 30 71 22 62 32 20 31ZM29 26 40 18 50 25M40 18 46 10M26 15l20-5 16 4M46 5a3 3 0 1 1 6 0 3 3 0 1 1-6 0M5 18q4-8 12-3M8 21l7-2',
   galleon:'M5 22Q28 27 72 22L63 30H19ZM19 23V6M37 23V1M54 23V6M12 9H26L28 18H11ZM29 5H44L46 17H30ZM48 10H61L64 18H48ZM62 24L76 15M37 2H45L37 4',
   kayak:'M3 21Q36 28 75 19Q68 31 44 30H26Q10 29 3 21M35 23 37 14l5 2 4 6M29 14 49 26M26 11l4 3M48 25l4 3M41 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   rib:'M7 19h49l11-4 7 2-4 7-14 5H15Z M26 19l1-7h12l5 7M10 21l-1-9H4v11l7 4M31 11V6M18 23h29',
@@ -19,6 +22,8 @@ const paths={
   yacht:'M6 19l66-3-11 11-36 3-15-3ZM14 18l6-6 31-1 9 5M23 11l3-6h12l7 6M22 22h6m5 0h6m5 0h6M32 5V2'
 };
 export const descriptions={
+  panel:['高','一人趴板划水，一人抓住前沿蹬水。提前让板头迎浪，浪到前按住抓牢。抓握耗尽，两人都会落水。'],
+  surf:['极高','趴板划水，正迎浪会自动起身冲浪。站起来后小幅转向，浪太陡就压低重心。平衡耗尽会摔下板。'],
   galleon:['偏低','侧风下满帆会压弯桅杆。风压转橙就收那面帆，迎浪前压舱，避免铁炮挣脱绳索、撞穿船舷。'],
   kayak:['极高','点按前进，划完一桨后靠惯性滑行。单按左或右能原地划转，横着挨浪最容易翻。'],
   rib:['高','轻巧灵敏，适合临近浪头修正方向。留意两侧浮筒，单侧破损会让船体倾斜。'],
@@ -26,7 +31,7 @@ export const descriptions={
   sail:['中','按住前进张帆，减速收帆。正顶风时会失速，先斜航借风，再转向浪头。桅杆折断会失去动力。'],
   yacht:['较低','船大惯性强，提早转舵。翻到一侧时，按住压舱并向高舷打舵，趁舱内未灌满水争取回正。']
 };
-const short=['三桅战船','私人游艇','独木筏','快艇'];
+const short=['三桅战船','私人游艇','独木筏','快艇','门楣板','冲浪板'];
 export function boatTabs(target,selected,click){
   const box=el(target);
   box.replaceChildren(...ships.map((id,n)=>{
@@ -39,7 +44,11 @@ export function highlight(target,id){
   for(const b of el(target).children)b.setAttribute('aria-pressed',b.dataset.ship===id);
 }
 const labels={bow:'船首',port:'左舷',starboard:'右舷',stern:'船尾',rudder:'舵',drive:'发动机'};
-function label(id,key){return key==='drive'?(id==='kayak'?'船桨':id==='sail'?'桅杆':id==='galleon'?'索具':'发动机'):labels[key]}
+const boardLabels={bow:'板头',port:'左缘',starboard:'右缘',stern:'板尾',rudder:'尾翼',drive:'划水区'};
+export function label(id,key){
+  if(isBoard(id))return id==='panel'&&key==='rudder'?'抓手':boardLabels[key];
+  return key==='drive'?(id==='kayak'?'船桨':id==='sail'?'桅杆':id==='galleon'?'索具':'发动机'):labels[key];
+}
 const notes={perfect:'完美穿浪',good:'稳住船首',stern:'船尾吃浪',beam:'横浪冲击',fast:'撞浪过快',slow:'航速过低',glancing:'斜向撞浪'};
 const warnings={
   perfect:'这次正面过浪很稳。离开浪顶后，松开压舱，给下一列浪留足余量。',
@@ -52,6 +61,7 @@ const warnings={
 };
 export function lesson(s){
   const e=s.event;
+  if(isBoard(s.id))return descriptions[s.id][1];
   if(s.strike&&s.tick-s.strike.tick<145)return '触须轻扫后要转向远离。若看到触须在高空折起，立刻改变航向，在它落下前压舱。';
   if(s.rig?.open)return '松脱的火炮撞穿舷板。提前收高压帆、转向迎浪，临近浪峰压舱，能减轻炮绳承受的拉力。';
   if(s.cabin&&s.cabin.water>.2)return '破窗让海水灌进船舱。侧翻时按住压舱，向高舷打舵，赶在剩余浮力耗尽前回正。';
@@ -71,6 +81,7 @@ export function conditionReport(s){
   });
   let effect=s.parts.drive<=0?(s.rig?'索具已断，剩余水手按前进可划行。':'动力中断，只能靠惯性和海流漂移。'):s.parts.rudder<=0?'舵已断裂，转向能力大幅下降。':
     ['bow','stern','port','starboard'].some(k=>s.parts[k]<=0)?'破口持续进水，船体正在下沉。':'';
+  if(isBoard(s.id))effect=descriptions[s.id][1];
   return '<div class="parts">'+entries.join('')+'</div>'+shipDebrief(s,true)+(effect?'<p class="warn">'+effect+'</p>':'');
 }
 export function controlHints(s){
@@ -84,11 +95,13 @@ export function controlHints(s){
 export function configureHud(s){
   shown=-1;
   const paddle=s.id==='kayak',canvas=s.id==='sail'||s.id==='galleon';
+  visible('rideGauge',isBoard(s.id));
   set('modeName',s.level?'体验':'挑战');
   set('shipName',SHIPS[s.id].name);
   visible('sandbox',!!s.level);visible('challengeId',!s.level);
-  set('currentBoat',SHIPS[s.id].name+' · 换船');
-  set('brake',canvas?'收帆':paddle?'倒划':'减速');set('engine',canvas?'张帆':paddle?'划桨':'加速');
+  set('currentBoat',short[ships.indexOf(s.id)]+' · 换乘');
+  set('anchorButton',s.id==='panel'?'抓牢':s.id==='surf'?'蹲稳':'压舱');
+  set('brake',canvas?'收帆':paddle||isBoard(s.id)?'倒划':'减速');set('engine',isBoard(s.id)?'划水':canvas?'张帆':paddle?'划桨':'加速');
   controlHints(s);
   el('event').style.opacity=0;
   hud(s);
@@ -99,6 +112,7 @@ export function hud(s,project){
   const aim=Math.abs(err)<=14,fast=v>opt*1.24,slow=v<opt*.76;
   const urgent=s.eta<=1.36;
   set('clock',time(s.tick));set('height',s.waveHeight.toFixed(s.waveHeight<10?1:0));
+  el('height').parentNode.classList.toggle('rogue',s._wave.giant);
   set('bearing',aim?'正迎浪':(err<0?'左转 ':'右转 ')+Math.abs(Math.round(err))+'°');
   el('bearing').className=aim?'good':'warn';
   set('arrival',s.eta.toFixed(1)+' s');el('arrival').className=urgent?'warn':'';
@@ -110,9 +124,15 @@ export function hud(s,project){
   if(s.parts.drive<=0)tip=label(s.id,'drive')+'损毁，失去动力';
   if(urgent)tip=s.brace>.36?'压舱中，保持迎浪':spent?'松开压舱，恢复余量':'现在压舱'+(document.body.dataset.source==='pad'?' · 按住 A':innerWidth>780&&!matchMedia('(pointer:coarse)').matches?' · 按住空格':'');
   if(s.capsizing)tip='船体失稳';
+  const board=isBoard(s.id),surf=s.id==='surf',hold=surf?'蹲稳':board?'抓牢':'压舱';
+  if(board){
+    tip=(!aim?'向'+(err<0?'左':'右')+'转，板头迎浪':slow?'交替划水，提高速度':surf?'对准浪头，准备起身':'板头已对准浪头');
+    if(urgent)tip=spent?'松手恢复体力':s.brace>.36?hold+'，保持迎浪':'按住'+(document.body.dataset.source==='pad'?' A ':innerWidth>780?'空格':'')+hold;
+    scale('balance',s.balance);el('balance').style.background=color(s.balance);
+  }
   const extra=assist(s,urgent);
   set('advice',extra||((urgent||s.capsizing||s.t<5&&s.level===0&&(!aim||slow))?tip:''));el('advice').className=extra||urgent?'warn':aim&&!fast&&!slow?'good':'';
-  set('hp','船体 '+pc(s.health));set('leak',(s.cabin?'船体进水 ':'进水 ')+pc(s.flood));
+  set('hp',(board?'板身 ':'船体 ')+pc(s.health));set('leak',(board?'浸水 ':s.cabin?'船体进水 ':'进水 ')+pc(s.flood));
   el('condition').style.background=color(s.health);scale('condition',s.health);
   const gone=[];
   for(const k of Object.keys(labels)){
@@ -125,14 +145,14 @@ export function hud(s,project){
   el('speed').className=fast?'warn':slow?'':'good';
   scale('thrust',Math.abs(s.speed)/hull.maxSpeed);
   el('ideal').style.left=pc(s.optimal*.76/hull.maxSpeed);el('ideal').style.width=pc(s.optimal*.48/hull.maxSpeed);
-  scale('energy',s.energy);set('energyTitle',s.brace>.2?'压舱中':spent?'恢复中':'压舱');
+  scale('energy',s.energy);set('energyTitle',s.brace>.2?hold+'中':spent?'恢复中':hold);
   el('ballast').classList.toggle('active',s.brace>.2);
   if(s.level){set('stormLevel','风浪 '+s.level);set('beastLevel','克苏鲁 '+s.monsterLevel)}
   if(e){
     if(shown!==e.tick){
       shown=e.tick;
       const lost=e.broken.map(k=>label(s.id,k));
-      set('event',lost.length?lost.join('、')+'断裂':(e.finesse>.6?'精准压舱':notes[e.quality]||'穿浪')+(e.braced&&!(e.finesse>.6)?' · 已压舱':''));
+      set('event',lost.length?lost.join('、')+'断裂':(e.finesse>.6?'精准'+hold:notes[e.quality]||'穿浪')+(e.braced&&!(e.finesse>.6)?' · 已'+hold:''));
       el('event').className=lost.length?'risk':e.quality==='perfect'?'good':'';
     }
     el('event').style.opacity=s.tick-e.tick<66&&(e.quality==='perfect'||e.finesse>.6)&&!e.broken.length?'1':'0';

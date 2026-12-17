@@ -7,14 +7,49 @@ const length=(x,z)=>sqrt(x*x+z*z);
 const dt=1/60;
 // The body stays offshore. Moving all reach and damage bands together keeps
 // the helm's response window independent of the scale of the distant animal.
-const offshore=170;
-const lightReach=p=>fix(offshore+80+20*p);
-const heavyReach=p=>fix(offshore+41+17*p);
+export const offshore=750;
+export const lightReach=p=>fix(offshore+80+20*p);
+export const heavyReach=p=>fix(offshore+41+17*p);
 const exclusion=(m,hull,front=1)=>offshore+10.76*m.size+0.33*hull.beam+abs(front)*0.24*hull.length;
-const timing={
-  scratch:{frames:168,lock:60,contact:109}, // 2.8 s, contact at 65%
-  slam:{frames:240,lock:60,contact:180},    // 4 s, two seconds to evade
+export const timing={
+  scratch:{frames:264,lock:132,contact:186},
+  slam:{frames:408,lock:162,contact:300},
 };
+
+// The leading compression moves from shoulder to tip. The cross-section
+// striking the hull is sampled at the same material coordinate as the mesh.
+export const armRadius=(m,u)=>0.055+0.049*m.height*(1-u)**1.16;
+export function whipPoint(m,u,out) {
+  const heavy=m.phase==='slam', clock=timing[m.phase];
+  const q=u/m.contactU;
+  const dx=(m.touch?.x??m.targetX)-m.x,dz=(m.touch?.z??m.targetZ)-m.z;
+  const reach=max(1,length(dx,dz)),side=m.side;
+  const t=(clock.frames*m.progress-clock.contact)/60;
+  const delay=reach/332;
+  const wave=t+(1-q)*delay;
+  const ease=v=>{v=sat(v);return v*v*(3-2*v)};
+  // The shoulder lifts first. The distal length uncoils from the sea,
+  // travels upward and finally describes a transverse arc. The tail passes
+  // across the bow instead of continuing in a straight line into the lens.
+  const elapsed=clock.frames*m.progress/60;
+  const spread=ease((elapsed-.34*q)/(clock.contact/60-.34*q))**1.66;
+  const rise=ease((elapsed-.81*q)/(heavy?2.37:1.36));
+  const dive=ease((wave+(heavy?1.19:.91))/(heavy?1.19:.91));
+  const recoil=ease((t-.21)/(heavy?1.48:1.01));
+  const bury=ease(wave/.46);
+  const trailing=1-q,belly=sin(3.14159265*q),near=ease((q-.1)/.9);
+  const sweep=rise*(1-dive);
+  const curled=(Math.sqrt(1.04)-Math.sqrt(trailing*trailing+.04))/(Math.sqrt(1.04)-.2);
+  const reachRatio=curled*(.19+.81*spread-.39*recoil)-.049*sweep*q;
+  const lateral=m.height*(.31*trailing+.214*belly)+q*(m.height*.31*(1-spread)+
+    (heavy?82:72)*sweep-66*recoil);
+  const across=side*lateral;
+  out.x=m.x+dx*reachRatio-dz*across/reach;
+  out.z=m.z+dz*reachRatio+dx*across/reach;
+  out.y=(1-near)*m.height*.127+near*((m.touch?.y??m.targetY)-88*(1-rise)-62*bury)
+    +79*belly*belly*rise*(1-recoil)+sweep*((heavy?210:158)*near+32*belly);
+  return out;
+}
 
 function sample(s,serial,salt) {
   let k=(s.seed^Math.imul(serial,0x51d7348d)^Math.imul(salt,0x2c1b3c6d))>>>0;
@@ -28,13 +63,13 @@ function spawn(s,hull,role,reset=false) {
   const distant=role==='shade', active=role==='first'||role==='second';
   const side=sample(s,id,1)<0.5?-1:1;
   const size=fix(0.85+sample(s,id,2)*0.30);
-  const height=fix(distant ? 302.5+250*(size-1) : 145+100*(size-1));
+  const height=fix(distant ? 1440+520*(size-1) : 695+310*(size-1));
   const intensity=skill/10;
   const range=lightReach(intensity);
   let radius, bearing;
   if (distant) {
-    radius=s.level>0 ? 812-68*skill : 608+145*sample(s,id,7);
-    bearing=s.heading+side*(0.16+sample(s,id,3)*0.32);
+    radius=s.level>0 ? 2200-145*skill : 1790+315*sample(s,id,7);
+    bearing=s.heading-(s.rig?.33:.20)+side*(.16+.14*sample(s,id,3));
   } else if (role==='watch') {
     radius=offshore+max(276,22*abs(s.speed)+108);
     bearing=s.heading+side*0.34;
@@ -46,7 +81,9 @@ function spawn(s,hull,role,reset=false) {
   } else {
     // New encounters are placed ahead, off the bow. A straight course can
     // reach them, while either side is open for a change of course.
-    radius=s.level>0 ? offshore+[0,0,0,0,247,196,154,123,99,76,57][skill]
+    // Fast planing hulls need room between the glancing tip and the
+    // current in order to trigger (or evade) a second, heavier strike.
+    radius=s.level>0 ? offshore+[0,0,0,0,247,196,154,123,99,76,57][skill]+max(0,hull.maxSpeed-17)*3.5
       : hull.maxSpeed<5 ? range-5
       // A shortened rig may gain just a few metres between two crests.
       : s.rig ? range+1+1.5*max(0,s.speed)
@@ -57,7 +94,7 @@ function spawn(s,hull,role,reset=false) {
   }
   const x=fix(s.x+radius*sin(bearing)), z=fix(s.z-radius*cos(bearing));
   const m={
-    id,x,z,size,height,width:fix(height*0.46),
+    id,x,z,size,height,contactU:1,radius:0,width:fix(height*1.39),
     distant,aggressive:active,alpha:reset?1:0,retiring:false,
     phase:'idle',progress:0,side,targetX:s.x,targetY:s.y,targetZ:s.z,
     distance:fix(radius),range,slamRange:heavyReach(intensity),
@@ -71,7 +108,7 @@ function spawn(s,hull,role,reset=false) {
   return m;
 }
 
-// A flash-lit silhouette precedes the first breach. The motionless creature
+// A permanent silhouette precedes the first breach. The motionless creature
 // surfacing at 60 s is out of reach; the first attack opportunity is at 90 s.
 function populate(s,hull,reset=false) {
   const trial=!s.level, t=s.t;
@@ -101,6 +138,7 @@ export function initEncounters(s,hull) {
   s.monsterLevel=s.level>0 ? 3 : 2;
   s.strike=null;
   s.strikes=[];
+  s.splashes=[];
   s._monsterSequence=s._nextMonster=s._nextSecond=0;
   populate(s,hull,true);
 }
@@ -180,9 +218,9 @@ function locate(s,hull,m) {
       }
     }
     m.alerted=d<=m.range+13 || m.phase!=='idle';
-    if (m.phase==='idle' && (d>max(offshore+306,m._retire+95) ||
+    if (!s.level && m.phase==='idle' && (d>max(offshore+306,m._retire+95) ||
         (fore< -0.33 && d>m.range+42 && s.tick-m._born>180))) retire(s,m);
-  } else if (!m.retiring && (d<(m.distant ? 525 : offshore+140) || d>930 || (fore< -0.18 && d>offshore+250))) {
+  } else if (!s.level && !m.retiring && (d<(m.distant ? 945 : offshore+140) || d>2760 || (fore< -0.18 && d>offshore+250))) {
     retire(s,m);
   }
   m.distance=fix(d);
@@ -195,7 +233,7 @@ export function moveEncounters(s,hull) {
     const m=s.monsters[i];
     if (m.retiring) {
       m.distance=fix(length(m.x-s.x,m.z-s.z));
-      m.alpha=m.distant&&m.distance<480 ? 0 : max(0,fix(m.alpha-1/78));
+      m.alpha=max(0,fix(m.alpha-1/78));
       if (!m.alpha) s.monsters.splice(i,1);
       continue;
     }
@@ -221,8 +259,17 @@ function begin(s,m,kind) {
   m.started=s.tick;
   m.progress=0;
   m.hit=m.missed=m.locked=false;
+  m.touch=null;
   m.side=Math.sign((m.x-s.x)*cos(s.heading)+(m.z-s.z)*sin(s.heading))||m.side;
 }
+
+// The mesh, both game modes and the splash energy use one cross-section.
+export function armSection(m,aimRange) {
+  const depth=sat((m.slamRange-aimRange)/(m.slamRange-offshore-15));
+  m.contactU=fix(m.phase==='slam' ? .901-.183*depth : .981-.012*depth);
+  m.radius=fix(armRadius(m,m.contactU));
+}
+export const armPower=m=>fix(sat((m.radius-.22)/6.6));
 
 function aim(s,hull,m,frame,action) {
   if (!m.locked) {
@@ -244,6 +291,7 @@ function aim(s,hull,m,frame,action) {
     m._aimZ=fix(s.z+s.vz*lead+(s.vz-radial*z)*slide);
     m.targetX=m._aimX;
     m.targetZ=m._aimZ;
+    armSection(m,length(m._aimX-m.x,m._aimZ-m.z));
     if (frame>=action.lock) m.locked=true;
   }
   // Waves can move the entire boat vertically while the arm is in the air.
@@ -256,7 +304,7 @@ function checkHit(s,hull,m) {
   const across=abs(dx*cos(s.heading)+dz*sin(s.heading));
   const along=abs(dx*sin(s.heading)-dz*cos(s.heading));
   const slam=m.phase==='slam';
-  const radius=slam ? 1.52+0.36*hull.beam : 3.06+0.44*hull.beam;
+  const radius=slam ? .93+.48*m.radius+.18*hull.beam : 2.6+m.radius+.44*hull.beam;
   const clearance=length(max(0,across-hull.beam*0.44),max(0,along-hull.length*0.32));
   return clearance<radius && m.distance<(slam?m.slamRange:m.range)+hull.length*0.42+4;
 }
@@ -277,7 +325,7 @@ function worldMark(s,hit) {
 function chip(s,hit,part,loss) {
   const before=s.parts[part];
   if (before>0) {
-    s.parts[part]=max(0,fix(before-loss));
+    s.parts[part]=max(0,fix(before-loss/s.hardness));
     if (s.parts[part]===0) hit.broken.push(part);
   }
 }
@@ -288,7 +336,7 @@ function rigNotice(s,kind,slot,side) {
   if (r.events.length>12) r.events.shift();
 }
 
-function strikeRig(s,hit,front) {
+function strikeRig(s,hit,front,apply) {
   const r=s.rig,side=hit.side,force=hit.force;
   const heavy=hit.kind==='slam';
   if (heavy) {
@@ -302,8 +350,9 @@ function strikeRig(s,hit,front) {
       hit.localX=0;
       hit.localZ=mast.z;
       hit.localY=fix(3.6+force*2.5);
-      mast.hp=max(0,fix(mast.hp-force*1.78));
-      mast.sail=fix(max(0.12,mast.sail-force*0.53));
+      if (!apply) return;
+      mast.hp=max(0,fix(mast.hp-force*1.78/s.hardness));
+      mast.sail=fix(max(0.12,mast.sail-force*0.53/s.hardness));
       if (!mast.hp) {
         mast.set=false;
         const norm=1/length(1,front);
@@ -323,14 +372,15 @@ function strikeRig(s,hit,front) {
   hit.localX=side*3.28;
   hit.localY=1.71;
   hit.localZ=panel.z;
+  if (!apply) return;
   if (panel.hp>0) {
-    panel.hp=max(0,fix(panel.hp-force*(heavy?1.49:1.40)));
+    panel.hp=max(0,fix(panel.hp-force*(heavy?1.49:1.40)/s.hardness));
     if (!panel.hp) r.open++;
     rigNotice(s,panel.hp?'plank':'hole',index,side);
   }
   const gun=r.guns[index];
   if (!gun.loose && !gun.out) {
-    gun.rope=max(0,fix(gun.rope-force*0.90));
+    gun.rope=max(0,fix(gun.rope-force*0.90/s.hardness));
     if (!gun.rope) {
       gun.loose=true;
       gun.v=fix(-side*force*3.6);
@@ -339,7 +389,7 @@ function strikeRig(s,hit,front) {
   }
 }
 
-function strikeCabin(s,hit,front) {
+function strikeCabin(s,hit,front,apply) {
   const c=s.cabin,force=hit.force;
   const heavy=hit.kind==='slam';
   const part=heavy ? (c.arch?'arch':c.roof?'roof':'seats') :
@@ -354,10 +404,11 @@ function strikeCabin(s,hit,front) {
     hit.localY=part==='arch'?4.51:3.04;
     hit.localZ=part==='arch'?2.72:1.73;
   }
+  if (!apply) return;
   c.side=hit.side;
   c._shock=fix(c._shock+force*(heavy?1.23:0.58));
   if (c[part]) {
-    c[part]=max(0,fix(c[part]-force*(heavy?1.64:1.35)));
+    c[part]=max(0,fix(c[part]-force*(heavy?1.64:1.35)/s.hardness));
     if (!c[part]) {
       c.last={tick:s.tick,part,side:hit.side};
       c.breaks.push(c.last);
@@ -366,29 +417,30 @@ function strikeCabin(s,hit,front) {
   }
 }
 
-function land(s,hull,m) {
+function mark(s,hull,m,apply) {
   const dx=m.x-s.x, dz=m.z-s.z;
   const front=sat((dx*sin(s.heading)-dz*cos(s.heading))/max(m.distance,0.1),-1,1);
   const side=Math.sign(dx*cos(s.heading)+dz*sin(s.heading))||m.side;
   const rail=side>0?'starboard':'port';
   const heavy=m.phase==='slam';
-  const close=sat((m.slamRange-m.distance)/(m.slamRange-offshore-15));
-  const force=fix((heavy ? 0.62+0.38*close : 0.105+0.054*close)*(1-s.brace*(heavy?0.81:0.64)));
+  const close=sat((m.radius-2.15)/5.05);
+  const force=fix((heavy ? 0.62+0.38*close : 0.089+0.061*m.radius)*(1-s.brace*(heavy?0.81:0.64)));
   const part=front>0.68?'bow':front< -0.69?'stern':rail;
-  const loss=fix((heavy ? (0.32+0.84*close*close)*force : 0.245*force)*hull.fragility);
-  const hit={tick:s.tick,monsterId:m.id,kind:m.phase,side,force,loss,part,
+  const loss=fix((heavy ? (0.32+1.04*close*close)*force : 0.245*force)*hull.fragility/s.hardness);
+  const hit={tick:s.tick,monsterId:m.id,kind:m.phase,side,force,loss,part,radius:m.radius,contactU:m.contactU,
     braced:s.brace>0.55,broken:[],rigIndex:-1,panelIndex:-1,cabinPart:'',
     localX:fix(side*hull.beam*(part===rail?0.46:0.27)),
     localY:fix(hull.beam*(heavy?0.34:0.18)),localZ:fix(-front*hull.length*0.41)};
+  if (s.rig) strikeRig(s,hit,front,apply);
+  if (s.cabin) strikeCabin(s,hit,front,apply);
+  worldMark(s,hit);
+  if (!apply) return hit;
   chip(s,hit,part,force*(heavy?1.68:1.08));
   if (part!==rail) chip(s,hit,rail,force*0.47);
   if (part==='stern') {
     chip(s,hit,'rudder',force*0.81);
     if (!s.rig) chip(s,hit,'drive',force*1.10);
   }
-  if (s.rig) strikeRig(s,hit,front);
-  if (s.cabin) strikeCabin(s,hit,front);
-  worldMark(s,hit);
   s.strike=hit;
   s.strikes.push(hit);
   if (s.strikes.length>8) s.strikes.shift();
@@ -408,7 +460,25 @@ function land(s,hull,m) {
   s.hit=max(s.hit,force);
 }
 
-function swing(s,hull,m) {
+// For a public strike the locked point, not the offshore body, selects the
+// local hull station. mark() can adjust the private cut but never the shared
+// point, arm phase or pulse on behalf of one victim.
+export function publicStrike(s,hull,m) {
+  const local={...m,x:m.targetX,z:m.targetZ,distance:hull.length*.5};
+  mark(s,hull,local,true);
+  s.strike.attackId=m.attackId;
+  return s.strike;
+}
+
+// Reuse the deck and saloon load paths. Their damage is local to the
+// fittings; the contact solver charges the keel exactly once.
+export function deckImpact(s,side,front,force) {
+  const hit={side,force,kind:'collision'};
+  if (s.rig) strikeRig(s,hit,front,true);
+  if (s.cabin) strikeCabin(s,hit,front,true);
+}
+
+function swing(s,hull,m,water) {
   const action=timing[m.phase],frame=s.tick-m.started;
   if (frame>=action.frames) {
     const slammed=m.phase==='slam';
@@ -420,14 +490,35 @@ function swing(s,hull,m) {
   }
   m.progress=frame/action.frames;
   if (frame<=action.contact) aim(s,hull,m,frame,action);
+  const remaining=action.contact-frame;
+  if (remaining>0 && remaining<=16) {
+    // Smooth the final approach to a mast/gunport. This is visual only:
+    // the locked intercept used for collision and dodging never follows it.
+    const k=(1-remaining/16)**2;
+    const spot=checkHit(s,hull,m)?mark(s,hull,m,false):
+      {x:m._aimX,z:m._aimZ,y:water(s,m._aimX,m._aimZ)};
+    m.touch={x:fix(m._aimX+k*(spot.x-m._aimX)),z:fix(m._aimZ+k*(spot.z-m._aimZ)),
+      y:fix(m.targetY+k*(spot.y-m.targetY))};
+  }
   if (frame===action.contact) {
-    if (checkHit(s,hull,m)) land(s,hull,m);
-    else m.missed=true;
+    m.touch=null;
+    if (checkHit(s,hull,m)) mark(s,hull,m,true);
+    else {
+      m.missed=true;
+      m.targetY=fix(water(s,m._aimX,m._aimZ));
+    }
+    // Even a dodged arm strikes water. Its momentum, not hull damage or
+    // the skipper's brace, determines how far the resulting waves travel.
+    const load=armPower(m);
+    const pulse={tick:s.tick,x:m.hit?m.targetX:m._aimX,z:m.hit?m.targetZ:m._aimZ,
+      kind:m.phase,power:load,radius:m.radius,hit:m.hit};
+    s.splashes.push(pulse);
+    if (s.splashes.length>3) s.splashes.shift();
     if (m.phase==='slam') m.angered=false;
   }
 }
 
-export function resolveEncounters(s,hull) {
+export function resolveEncounters(s,hull,water) {
   // There is never more than one live telegraph, even in a two-body sea.
   // A heavy attack is gated by an actual light hit from this same monster,
   // and by additional forward travel toward it after the hit.
@@ -440,9 +531,9 @@ export function resolveEncounters(s,hull) {
         m._travel<max(0.85,hull.maxSpeed*0.15) || m._tagDistance-m.distance<0.65)) continue;
     if (!eligible || m.distance<eligible.distance) eligible=m;
   }
-  if (attacking) swing(s,hull,attacking);
+  if (attacking) swing(s,hull,attacking,water);
   else if (eligible) {
     begin(s,eligible,eligible.angered?'slam':'scratch');
-    swing(s,hull,eligible);
+    swing(s,hull,eligible,water);
   }
 }

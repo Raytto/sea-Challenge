@@ -1,7 +1,10 @@
+import {createCoop} from './coop.js';
+import {isBoard} from './catalog.js';
 import {SHIPS,createSim,step,setMonsterLevel} from './sim.js';
 import {createRecorder} from './replay.js';
 import {incidentText,shipDebrief} from './instruments.js';
 import {createWorld} from './scene.js';
+import {lens} from './lens.js';
 import {createSound} from './sound.js';
 import {controlHints} from './navigation.js';
 import {controls} from './controller.js';
@@ -15,7 +18,13 @@ const screens={load:'splash',home:'home',pick:'pick',play:'hud',wreck:'founder',
 let world,state,run,preview,film,view='load',ship='galleon',free=false,level=5,monsters=3;
 let panel='',starting=false,submitting=false,lastTime=0,remainder=0,death=0,tap=0;
 let stage='loading',dragId,dx=0,dy=0,toastTimer,focusBack;
-const canvas=el('ocean');
+const canvas=el('ocean'),spray=lens(el('spritz'));
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+function rainView(t,fx,s){
+  const poster=view==='load'||view==='home',quiet=world?.reduced??still;
+  const amount=quiet?0:poster?.94:s&&fx.dive<.02?Math.min(1,.035+s.intensity*.89+s.hit*.45):0;
+  spray(t,amount,poster,fx?.flash||0);
+}
 const clock=()=>performance.now();
 let gate=true,afterName=false;
 const where=()=>starting||submitting?'busy':panel||(view==='home'&&gate?'gate':view);
@@ -25,12 +34,13 @@ function enter(){
 }
 function back(){
   if(panel){if(panel==='manual'&&view==='play')pause();else closePanel()}
+  else if(crew?.back())return;
   else if(view==='play')free?switchShip():pause();
   else if(view==='pick'||view==='result')home(ship);
   else if(view==='wreck')end();
   else if(view==='replay')stopFilm();
 }
-const menu=padMenu({where,enter,back,nickname:()=>namePad(dialog,()=>{
+const menu=padMenu({where,enter,back,editCrew:id=>crew?.padEdit(id),nickname:()=>namePad(dialog,()=>{
   closePanel();afterName=controller.pad;
   if(!afterName)el('submit').focus({preventScroll:true});
 })});
@@ -54,6 +64,7 @@ const controller=controls({
     if(action==='pause'||action==='back')pause();
     if(action==='help')manual();
     if(action==='y')el('camera').click();
+    if(action==='x'&&crew?.live)crew.mark();
     if(action==='x'&&free)adjust();
     if(action==='next'&&free)creatureControl();
     if(action==='prev'&&free){
@@ -63,10 +74,20 @@ const controller=controls({
   sail:orderSail,
   look(x,y){world.drag(x,y)},
   scroll(delta){
-    const e=el(panel?'overlay':view==='result'?'result':view==='home'?'ranks':'chart');
+    const e=el(panel?'overlay':view==='crewResult'?'logbook':view==='watch'?'shipRoll':view==='result'?'result':view==='home'?'ranks':'chart');
     (e.id==='result'?e.firstElementChild:e).scrollTop+=delta;
   }
 });
+const crew=__ONLINE__?createCoop({
+  dialog,close:closePanel,world:()=>world,sound,toast,clear:clearInput,enter,where,manual,
+  home:()=>home(ship),pick,ship:()=>ship,show,panel:()=>panel,pad:()=>controller.pad,rain:rainView,
+  mount(s,watch){
+    state=s;run=null;free=false;
+    if(!watch)ship=s.id;
+    world.mount(s,false,false,watch);
+  },
+  rumble(force){if(!world.reduced)controller.rumble(225,force,.5)}
+}):null;
 function orderSail(index){
   if(where()!=='play'||!state?.rig)return;
   const m=state.rig.masts[index];
@@ -92,6 +113,7 @@ function toast(text){
 }
 function home(id){
   if(starting||submitting)return;
+  crew?.clearPick();
   show('home');state=null;run=null;death=0;sound.silent();refreshBoard(id);
   visible('gate',gate);visible('modes',!gate);
 }
@@ -103,15 +125,18 @@ function shipCard(id){
   set('vesselName',h.name);set('vesselIndex','0'+(ships.indexOf(id)+1)+'  /  0'+ships.length);
   visible('featured',id==='galleon');visible('deckHelp',id==='galleon');
   controlHints();
-  el('attributes').innerHTML='<span>船身长度<strong>'+h.length+' <em>米</em></strong></span><span>参考极速<strong>'+Math.round(h.maxSpeed*knots)+' <em>节</em></strong></span><span>灵活性<strong>'+turn+'</strong></span>';
+  el('attributes').innerHTML='<span>'+(isBoard(id)?'板长':'船身长度')+'<strong>'+h.length+' <em>米</em></strong></span><span>参考极速<strong>'+Math.round(h.maxSpeed*knots)+' <em>节</em></strong></span><span>灵活性<strong>'+turn+'</strong></span>';
+  if(!crew?.choosing)el('mission').innerHTML=icon('wave')+(id==='surf'?'迎浪起身，蹲稳后再微调方向。':id==='panel'?'两人共用一个席位，按住前进可划水。':'迎浪航行，浪到前最后一秒压舱。');
   set('strategy',desc);
   preview=createSim(id,3018,2);world.mount(preview,true);world.frame(0);
   visible('launchError',false);
 }
-function pick(experience){
+function pick(experience,together=false){
   if(starting||submitting)return;
+  if(!together)crew?.clearPick();
   free=experience;show('pick');sound.unlock();
-  set('chartOver',free?'体验模式':'挑战模式');
+  el('mission').innerHTML=icon('wave')+'迎浪航行，浪到前最后一秒压舱。';
+  set('chartOver',free?'体验模式':__ONLINE__?'经典挑战':'挑战模式');
   visible('startSea',free);visible('mission',!free);
   set('launch','');el('launch').innerHTML='出航 '+icon('right');
   el('startSlider').value=level;set('seaLabel',seaName(level));
@@ -132,11 +157,12 @@ function setRun(id,seed,ticket,oldSea){
   run={state:next,inputs:[],ticket,waves:0,largest:0,perfect:0,submitted:false,recorder:createRecorder()};
   state=next;death=0;
   sound.reset();sound.start();
-  world.mount(state);world.frame(0);configureHud(state);
+  world.mount(state);world.frame(0);configureHud(state);visible('journey');visible('helmGuide');
   show('play');
 }
 async function depart(){
   if(starting||submitting)return;
+  if(crew?.choosing){crew.edit();return}
   starting=true;disabled(true);visible('launchError',false);
   let launch=el('launch');launch.textContent='正在出航…';
   try{
@@ -148,19 +174,21 @@ async function depart(){
   }finally{starting=false;disabled(false);launch.innerHTML='出航 '+icon('right')}
 }
 function closePanel(){
+  if(panel==='crewProfile'&&!crew?.live)crew?.abortJoin();
   visible('layer',false);panel='';clearInput();controller.neutral();lastTime=clock();
   if(focusBack?.isConnected&&focusBack!==document.body&&!focusBack.hidden)focusBack.focus({preventScroll:true});
   focusBack=null;
 }
 function dialog(name,title,content){
   if(!panel)focusBack=document.activeElement;
-  panel=name;clearInput();controller.neutral();sound.silent();
+  panel=name;clearInput();controller.neutral();sound.silent();crew?.neutral();
   set('dialogHead',title);el('panel').innerHTML=content;visible('layer');
   el('overlay').scrollTop=0;el('closePanel').focus({preventScroll:true});
 }
 const button=(id,label,cls='action primary')=>'<button class="'+cls+'" id="'+id+'">'+label+'</button>';
 function pause(){
   if(view!=='play')return;
+  if(crew?.live){crew.pause();return}
   const info=SHIPS[state.id].name+'　'+time(state.tick)+'　已过 '+run.waves+' 列浪';
   dialog('pause','航行暂停','<p class="stats">'+info+'</p>'+conditionReport(state)+button('continue','继续航行')+
     button('how','驾驶指南','action secondary')+
@@ -174,12 +202,14 @@ function pause(){
 function manual(){
   const touch=matchMedia('(pointer:coarse)').matches||innerWidth<=780;
   dialog('manual','驾驶指南','<p><strong>01　对准来浪</strong></p><p>把橙色三角移入上方蓝色区域。横着挨浪容易倾覆，船尾吃浪容易伤到动力。</p>'+
-    '<p><strong>02　留出余速</strong></p><p>让右下角的航速落在橙色区间内。碰到大浪提前松油门，帆船避开正逆风，独木筏一次划一桨。</p>'+
+    '<p><strong>02　留出余速</strong></p><p>上方浪高变橙时，巨浪即将到来。提前收油或减帆，让航速落在右下角的橙色区间内。过浪后趁着间歇恢复航速。帆船避开正逆风，独木筏一次划一桨。</p>'+
     '<p><strong>03　最后一秒压舱</strong></p><p>倒数接近 1 秒时按住'+(controller.pad?'手柄 A':touch?'「压舱」':'空格')+'，过浪后松开恢复。压舱时航速和转向能力都会降低。熟悉后试试在浪到前约 0.2 秒压舱，同时对准来浪并保持建议航速，能进一步减伤。</p>'+
     '<div class="hintbox">'+(touch?'左侧转向，右侧控制动力和压舱。拖动画面环顾，点相机切换近景和全景。':'W / S　加减速或划桨、控帆<br>A / D　转向　　空格　压舱<br>拖动环顾，滚轮缩放，C 切换视角，R 对准船首<br>Esc 选船或暂停　P 暂停　M 声音　K 克苏鲁')+'</div>'+
     '<div class="hintbox">三桅战船　1 / 2 / 3 开合前帆、主帆、后帆。三帆默认全开，W / S 统一调节展开度。帆下的风压条转橙时收帆。失去全部桅杆后，按住前进让剩余水手划行。<br><br>私人游艇　侧翻时按住压舱，向高舷打舵，趁船舱没有灌满水尽快回正。</div>'+
-    '<p><strong>04　躲避触须</strong></p><p>挑战开始 90 秒后，远海的克苏鲁能用触须轻扫船身。继续靠近会招来重击，看到它高高抬起触须就转向，来不及躲时压舱。</p>'+
+    '<p><strong>04　躲避触须</strong></p><p>挑战开始 90 秒后，远海的克苏鲁能用触须轻扫船身。继续靠近会招来重击，粗壮的腕身能抽碎船体。看见触须扬起就转向，临近落点再压舱。即使躲过直击，也要用船首迎向落水后的三道浪。</p>'+
     '<div class="hintbox">手柄　左摇杆转向，RT / LT 控制动力，A 压舱<br>十字键 ← ↑ → 分别开合前、主、后帆<br>右摇杆环顾，按下回正，Y 切换视角<br>Menu 暂停，体验中 LB 换船，X 调浪，RB 调克苏鲁</div>'+
+    '<div class="hintbox">门楣板　按住前进，两人划水蹬腿。让板头朝着浪尖，浪到前用空格或手柄 A 抓牢。<br><br>冲浪板　趴板划水迎浪，速度合适会自动起身。用小幅度转向稳住重心，按空格或手柄 A 蹲低。留意左下角的平衡条。</div>'+
+    (__ONLINE__?'<p><strong>05　合作挑战</strong></p><p>试航时可以互撞，出航时全部修复。复制房间码即可邀请同伴。驶过浮木能自动修补，每人可领一次。靠近后按 F 或手柄 X 标记给同伴。菜单不会暂停联机航程。</p>':'')+
     button('lowFx',world.reduced?'闪电与震动已减弱':'减弱闪电与震动','secondary glass')+
     button('soundOn',sound.enabled?'关闭声音':'开启声音','action secondary')+button('gotIt','知道了'));
   el('lowFx').onclick=()=>set('lowFx',world.calm()?'闪电与震动已减弱':'减弱闪电与震动');
@@ -212,7 +242,7 @@ function adjust(){
     const n=Number(scale.value);
     set('seaInfo',seaName(n));
     const f=(n-1)/9,main=Math.round((.72+7.5*f+84*f**2.35)*10)/10;
-    set('waveText','主浪约 '+main+' 米。'+(n>=7?'留意闪电后的海平线。':n>3?'建议用船首迎浪。':'适合练习转向和控速。'));
+    set('waveText','主浪约 '+main+' 米。'+(n>=7?'留意涌浪之间的碎浪。':n>3?'建议用船首迎浪。':'适合练习转向和控速。'));
   };
   scale.oninput();
   el('applySea').onclick=()=>{state.level=level=Number(scale.value);closePanel();hud(state,world.project)};
@@ -230,7 +260,7 @@ function creatureControl(){
   scale.oninput=()=>{
     const n=Number(scale.value);
     set('beastInfo',creatureName(n));
-    set('beastNote',!n?'可专心驾驶，海面不会出现克苏鲁。':n<=3?'闪电照亮海平线时，偶尔能看见它的轮廓。':n<=6?'远处有一只克苏鲁。接近它会引来触须轻扫。':
+    set('beastNote',!n?'可专心驾驶，海面不会出现克苏鲁。':n<=3?'远海的黑影始终在原处，闪电会照亮它的一侧。':n<=6?'远处有一只克苏鲁。接近它会引来触须轻扫。':
       '触须第一次轻扫后，继续靠近会招来重击。看见触须高高扬起时，立刻转向离开，或在落下前压舱。');
   };
   scale.oninput();
@@ -276,7 +306,7 @@ function filmFrame(dt){
     f.carry+=delta;
     while(f.carry>=1/60&&s.tick<f.stop&&!s.dead){f.advance();f.carry-=1/60}
     if(s.dead||s.tick===f.stop)f.dive+=delta;
-    const fx=world.frame(delta,f.dive);sound.sync(s,fx,true);
+    const fx=world.frame(delta,f.dive);sound.sync(s,fx,true);rainView(clock(),fx,s);
     if(f.dive>=4.9){stopFilm();return}
   }
   if(f.paused)world.frame(0,f.dive);
@@ -319,7 +349,7 @@ function wire(){
   el('filmRate').onclick=()=>{film.rate=film.rate===1?.5:1;set('filmRate',film.rate===1?'原速 ×1':'慢放 ×0.5')};
   el('filmPause').onclick=()=>{film.paused=!film.paused;set('filmPause',film.paused?'播放':'暂停');if(film.paused)sound.silent()};
   for(const b of document.querySelectorAll('[data-sail]'))b.onclick=()=>{orderSail(+b.dataset.sail);b.blur()};
-  el('skip').onclick=end;
+  el('skip').onclick=()=>crew?.live?crew.back():end();
   el('pauseGame').onclick=pause;el('storm').onclick=adjust;el('beast').onclick=creatureControl;el('switchShip').onclick=switchShip;
   el('camera').onclick=()=>toast(world.wide()?'全景视角':'追船视角');
   el('closePanel').onclick=closePanel;
@@ -367,12 +397,14 @@ function wire(){
       if(e.code==='KeyC')el('camera').click();
       if(e.code==='KeyR')world.center();
       if(e.code==='KeyK'&&free)creatureControl();
+      if(e.code==='KeyF'&&crew?.live)crew.mark();
     }
   });
   addEventListener('keyup',e=>keys.delete(e.code));
-  addEventListener('blur',clearInput);
+  addEventListener('blur',()=>{clearInput();crew?.neutral()});
   document.addEventListener('visibilitychange',()=>{
     clearInput();lastTime=clock();
+    if(crew?.live){crew.neutral();if(document.hidden)sound.silent();else crew.refresh();return}
     if(document.hidden){
       sound.silent();if(view==='play'&&!panel)pause();
       if(view==='replay'&&!film.paused)el('filmPause').click();
@@ -388,7 +420,7 @@ function wire(){
     b.oncontextmenu=e=>e.preventDefault();
   }
   canvas.onpointerdown=e=>{
-    if(panel||!['pick','play','replay'].includes(view)||dragId!==undefined)return;
+    if(panel||!['pick','play','replay','watch','crewFilm'].includes(view)||dragId!==undefined)return;
     dragId=e.pointerId;dx=e.clientX;dy=e.clientY;canvas.setPointerCapture(dragId);
   };
   canvas.onpointermove=e=>{
@@ -398,15 +430,19 @@ function wire(){
   canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
     if(dragId===e.pointerId)dragId=undefined;
   };
-  canvas.onwheel=e=>{if(!panel&&['pick','play','replay'].includes(view)){e.preventDefault();world.scale(e.deltaY)}};
+  canvas.onwheel=e=>{if(!panel&&['pick','play','replay','watch','crewFilm'].includes(view)){e.preventDefault();world.scale(e.deltaY)}};
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();if(view==='play')pause();toast('图形设备中断，请等待恢复')});
-  canvas.addEventListener('webglcontextrestored',()=>{world.resize();toast('画面已恢复')});
+  canvas.addEventListener('webglcontextrestored',()=>{world.resize();crew?.refresh();toast('画面已恢复')});
 }
-function advance(){
-  let mask=tap|controller.mask(ship==='kayak');tap=0;
+function readControls(){
+  let mask=tap|controller.mask(ship==='kayak'||isBoard(ship));tap=0;
   for(const key of keys)mask|=codes[key];
   for(const v of points.values())mask|=v;
+  return mask;
+}
+function advance(){
+  const mask=readControls();
   if(!free&&run.inputs.at(-1)?.[1]!==mask)run.inputs.push([state.tick,mask]);
   run.recorder.before(state,mask);
   step(state,mask);
@@ -432,17 +468,19 @@ function draw(t){
   if(document.hidden)return;
   const before=where();
   controller.poll(t,dt,before,!!state?.rig);
+  if(crew?.live){crew.frame(t,dt,!panel&&view==='play'?readControls():0);return}
   if(panel||where()!==before)return;
+  if(view==='home'||view==='pick'||view==='result')rainView(t);
   if(view==='pick'){
     const fx=world.frame(dt);sound.sync(preview,fx,false);
   }else if(view==='play'){
     remainder+=Math.min(elapsed,1.75);
     while(remainder>=1/60&&!state.dead){remainder-=1/60;advance()}
-    const fx=world.frame(dt,death);sound.sync(state,fx,true);
+    const fx=world.frame(dt,death);sound.sync(state,fx,true);rainView(t,fx,state);
     if(view==='play')hud(state,world.project);
   }else if(view==='wreck'){
     death+=Math.min(elapsed,1.75);
-    const fx=world.frame(dt,death);sound.sync(state,fx,true);
+    const fx=world.frame(dt,death);sound.sync(state,fx,true);rainView(t,fx,state);
     visible('skip',death>1.08);
     if(death>=5.55)end();
   }else if(view==='replay'){
@@ -455,31 +493,60 @@ function loop(t){
   if(!__TEST_BUILD__||!window.testSea?.frozen)draw(t);else lastTime=t;
   requestAnimationFrame(loop);
 }
+let shown=25,loadingStep=0;
 function progress(n,text){
-  set('loading',text);set('percent',n+'%');el('loadBar').style.width=n+'%';
+  set('loading',text);
+  const start=clock(),from=shown,token=++loadingStep;
+  const fill=now=>{
+    if(token!==loadingStep)return;
+    const f=still?1:Math.min(1,Math.max(0,now-start)/290);
+    shown=Math.round(from+(n-from)*(1-(1-f)**2));
+    set('percent',shown+'%');
+    const bar=el('loadBar');
+    bar.style.width=shown+'%';
+    bar.parentNode.setAttribute('aria-valuenow',shown);
+    if(f<1)requestAnimationFrame(fill);
+  };
+  fill(start);
 }
 async function boot(){
   const started=clock();
   wire();initBoard(ship);
-  progress(10,'观测风向');
+  function onCover(t){if(stage==='loading'){rainView(t);requestAnimationFrame(onCover)}}
+  requestAnimationFrame(onCover);
+  progress(26,'观测风向');
   await el('cover').decode().catch(()=>{});
   await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
   world=await createWorld(canvas,el('anvil').src,progress);
+  progress(92,'校准航向');
+  await new Promise(done=>setTimeout(done,Math.max(90,1670-(clock()-started))));
   progress(100,'航道就绪');
-  await new Promise(done=>setTimeout(done,Math.max(260,1900-(clock()-started))));
-  stage='ready';home(ship);requestAnimationFrame(loop);
+  await new Promise(done=>setTimeout(done,370));
+  stage='ready';home(ship);crew?.boot();requestAnimationFrame(loop);
 }
 el('loadRetry').onclick=()=>location.reload();
 boot().catch(error=>{
-  stage='error';
+  loadingStep++;stage='error';
   set('loading',/WebGL/i.test(error.message)?'需要支持 WebGL 2 的浏览器，请打开硬件加速':'未能初始化海面，请重试');
   set('percent','');visible('loadRetry');console.error(error);
 });
 if(__TEST_BUILD__)window.testSea={
+  crew:()=>crew?.info(),
   pad:()=>controller.poll(clock(),1/60,where(),!!state?.rig),
   preset:(id,seed,force=10,monster=3)=>{free=!!force;level=force||5;monsters=monster;setRun(id,seed,null)},
   freeze:(b=true)=>{window.testSea.frozen=b},
+  orbit:(radians,tilt=0)=>world.drag(-radians/.006,tilt/.0035),
   paint:(dt=1/60)=>{world.frame(dt,death);if(view==='play')hud(state,world.project)},
+  capture:(seconds,mask=0)=>{
+    const count=Math.round(seconds*60);
+    if(view==='play'){
+      for(let k=0;k<count&&view==='play';k++){tap=mask;advance()}
+    }else if(view==='wreck')death+=seconds;
+    const fx=world.frame(seconds,death);
+    rainView(clock(),fx,state);
+    if(view==='play')hud(state,world.project);
+    return {bolt:fx.bolt,beast:fx.beast,threat:fx.threat,dive:fx.dive,flash:fx.flash};
+  },
   frame:(ticks=1,mask=0)=>{for(let k=0;k<ticks&&view==='play';k++){tap=mask;advance();if(k%3===2||k===ticks-1)world.frame(1/60*(k%3+1),death)}if(view==='play')hud(state,world.project);return [state.tick,view]},
   film:()=>film&&[film.s.tick,film.dive,film.rate,film.paused],
   info:()=>({view,panel,stage,ship,state:state&&{...state},free,death,run:run&&{waves:run.waves,ticks:run.state.tick,largest:run.largest,changes:run.inputs.length},render:world?.info()}),
