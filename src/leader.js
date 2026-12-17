@@ -1,0 +1,66 @@
+import {boatTabs,highlight,time,el,set,icon,visible} from './navigation.js';
+import {SHIPS} from './sim.js';
+
+// Offline pages keep a separate, page-lifetime table. An online server error
+// never masquerades as a successful submission to the public leaderboard.
+const cache={};
+let room,seq=0;
+async function api(path,body){
+  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),12000);
+  try{
+    const res=await fetch('/api/'+path,{cache:'no-store',signal:ctrl.signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+    const data=await res.json();
+    if(!res.ok)throw Error(data.error||'生存榜暂时不可用');
+    return data;
+  }catch(err){
+    if(err.name==='TypeError'||err.name==='AbortError'||err.name==='SyntaxError')throw Error('无法连接生存榜，请稍后重试');
+    throw err;
+  }finally{clearTimeout(timeout)}
+}
+export function randomSeed(){return crypto.getRandomValues(new Uint32Array(1))[0]}
+export function begin(id){
+  return __ONLINE__?api('start',{ship:id}):Promise.resolve({ticket:'offline',seed:randomSeed()});
+}
+export function initBoard(ship){
+  room=ship;
+  set('boardKind',__ONLINE__?'TOP 10':'本页 · TOP 10');
+  boatTabs('tabs',ship,refreshBoard);
+  el('boardReload').onclick=()=>refreshBoard();
+}
+function note(message){
+  const box=document.createElement('div');box.className='empty';box.innerHTML=icon('anchor');
+  box.append(document.createTextNode(message));el('ranks').replaceChildren(box);
+}
+export async function refreshBoard(ship=room){
+  room=ship;highlight('tabs',ship);const id=++seq;
+  visible('boardReload',false);set('boardTitle',SHIPS[ship].name+' · 船长');
+  if(__ONLINE__)note('正在读取航海记录…');
+  try{
+    const rows=__ONLINE__?(await api('board?ship='+ship)).rows:cache[ship]||[];
+    if(id!==seq)return;
+    if(!rows.length){note('还没有记录，等你率先上榜');return}
+    el('ranks').replaceChildren(...rows.slice(0,10).map(({name,ticks},i)=>{
+      const row=document.createElement('div');row.className='row';
+      for(const t of [String(i+1).padStart(2,'0'),name,time(ticks)]){
+        const cell=document.createElement(row.childElementCount===2?'b':'span');cell.textContent=t;row.append(cell);
+      }
+      return row;
+    }));
+  }catch(err){if(id===seq){note(err.message);visible('boardReload')}}
+}
+export function validateName(input){
+  const name=input.normalize('NFKC').trim().replace(/ +/g,' ');
+  if(!/^[\p{L}\p{Nd}][\p{L}\p{Nd} .·_-]{0,11}$/u.test(name)||/[\p{C}\p{Default_Ignorable_Code_Point}]/u.test(input))
+    throw Error('昵称限 1–12 字，以文字或数字开头，可加空格、点、横线或下划线。');
+  return name;
+}
+export async function submit(run,name){
+  const {id:ship,tick:ticks}=run.state;
+  if(__ONLINE__){
+    const {rank}=await api('finish',{ticket:run.ticket,name,ticks,inputs:run.inputs});
+    return rank;
+  }
+  const rows=cache[ship]??=[],row={name,ticks};
+  rows.push(row);rows.sort((a,b)=>b.ticks-a.ticks);
+  return rows.indexOf(row)+1;
+}

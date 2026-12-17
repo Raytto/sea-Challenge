@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07151e">
+<meta name="pp-agent-view" content="web">
+<meta name="description" content="驾驶五种船穿越深海风暴。迎浪、压舱，在船体解体前，看看你能撑多久。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2308151f'/%3E%3Cpath d='M4 23 Q12 2 28 11 Q14 11 20 19L27 23Q18 26 15 22 Q6 26 4 23' fill='%23ff9757'/%3E%3C/svg%3E">
+<title>深海挑战 · Sea Challenge</title>
+<style>/*CSS*/</style>
+</head>
+<body data-view="load">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<symbol id="wave" viewBox="0 0 24 24"><path d="M2 15C7 15 7 4 16 4c4 0 6 2 6 5-2-2-6-1-6 2a4 4 0 0 0 4 4M2 19q2 2 5 0t5 0 5 0 5 0M5 15q2 2 5 0t5 0 6 0"/></symbol>
+<symbol id="cup" viewBox="0 0 24 24"><path d="M6 3h12v5c0 4-2 7-6 7s-6-3-6-7zm0 2H2c0 4 1 6 5 6m11-6h4c0 4-1 6-5 6m-5 4v5m-5 1h10"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="ship" viewBox="0 0 24 24"><path d="M12 3v3M6 11V6h12v5M3 12l9-3 9 3-3 6m-12 0-3-6m9-2v8M2 20q2 2 5 0t5 0 5 0 5 0"/></symbol>
+<symbol id="helm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v9m0 4v9M1 12h9m4 0h9M4 4l6.5 6.5m3 3L20 20M4 20l6.5-6.5m3-3L20 4"/></symbol>
+<symbol id="speakers" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13-1q4 4 0 8m3-11q6 7 0 14"/></symbol>
+<symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0 6 6m-6 0 6-6"/></symbol>
+<symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M9 9a3 3 0 1 1 5 2l-2 2v1m0 3v.1"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.6" d="M8 5v14m8-14v14"/></symbol>
+<symbol id="return" viewBox="0 0 24 24"><path d="M4 12h17M11 5l-7 7 7 7"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+<symbol id="restartIcon" viewBox="0 0 24 24"><path d="M4 11a8.2 8.2 0 1 1 1.4 6.2M4 4v7h7"/></symbol>
+<symbol id="lens" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></symbol>
+<symbol id="anchor" viewBox="0 0 24 24"><path d="M12 7v14M6 10h12M2 15q10 13 20 0M2 18v-3h3m14 0h3v3"/><circle cx="12" cy="4.5" r="2.5"/></symbol>
+<symbol id="burst" viewBox="0 0 24 24"><path d="M12 1 10 10 1 12l9 2 2 9 2-9 9-2-9-2z" fill="currentColor" stroke="none"/></symbol>
+</defs>
+</svg>
+<canvas id="ocean" aria-label="实时深海风暴"></canvas>
+<div id="painting"><img id="cover" alt="" src="@@COVER@@"></div>
+<div id="edge"></div>
+<div id="hit"></div>
+<div id="splash" class="full">
+  <div class="opening"><div class="beam"><i data-icon="burst"></i> SEA &nbsp; CHALLENGE</div>
+    <h1>深海挑战</h1>
+    <div class="load-meter"><div id="loadBar"></div></div>
+    <div class="load-info"><span id="loading">唤醒深海</span><span id="percent">0%</span></div>
+    <button hidden id="loadRetry">重新加载</button>
+  </div>
+</div>
+<div id="home" class="full" hidden>
+  <section class="main-index">
+    <div class="beam"><i data-icon="burst"></i> SEA &nbsp; CHALLENGE</div>
+    <h1>深海挑战</h1>
+    <div class="choices">
+      <button class="mode primary" id="challenge"><i data-icon="helm"></i><span><strong>挑战模式</strong><small>风浪持续增强，按生存时间排名</small></span><i data-icon="right"></i></button>
+      <button class="mode secondary" id="experience"><i data-icon="wave"></i><span><strong>体验模式</strong><small>随时换船，自由调节十级风浪</small></span><i data-icon="right"></i></button>
+    </div>
+  </section>
+  <section class="board">
+    <header><i data-icon="cup"></i><h2>生存榜</h2><span id="boardKind"></span></header>
+    <div id="tabs" class="tabs" role="group" aria-label="分船排行榜"></div>
+    <div class="board-label"><span>排名</span><span id="boardTitle">船长</span><span>生存时间</span></div>
+    <div id="ranks" aria-live="polite"></div>
+    <button id="boardReload" class="flat" hidden>重试</button>
+  </section>
+  <div class="credit">SEA CHALLENGE <b>／</b> V1.0</div>
+</div>
+<div id="tools" hidden>
+  <button id="volume" class="circle" aria-label="声音" title="声音 M"><i data-icon="speakers"></i></button>
+  <button id="manual" class="circle" aria-label="驾驶指南" title="驾驶指南"><i data-icon="help"></i></button>
+</div>
+<div id="pick" class="full" hidden>
+  <button id="hangarBack" class="glass"><i data-icon="return"></i> 返回</button>
+  <div class="dragTip">拖动查看船体</div>
+  <section id="chart">
+    <div class="overline" id="chartOver">挑战模式</div>
+    <h2>选择船只</h2>
+    <div id="boats" class="tabs" role="group" aria-label="船只"></div>
+    <div class="shipTitle"><h3 id="vesselName"></h3><span id="vesselIndex"></span></div>
+    <div id="attributes"></div>
+    <p id="strategy"></p>
+    <div id="startSea">
+      <label for="startSlider">初始风浪 <strong id="seaLabel"></strong></label>
+      <input id="startSlider" type="range" min="1" max="10" value="5" step="1">
+    </div>
+    <div class="challenge-tip" id="mission"><i data-icon="wave"></i>迎浪航行，浪到前最后一秒压舱。</div>
+    <button class="primary action" id="launch">出航 <i data-icon="right"></i></button>
+    <p id="launchError" class="error" hidden></p>
+  </section>
+</div>
+<div id="hud" class="full" hidden>
+  <div id="journey"><div class="watch"><span id="modeName"></span><strong id="clock"></strong></div><span id="shipName"></span></div>
+  <div id="helmGuide">
+    <div class="prediction"><span><i data-icon="wave"></i><b id="height"></b> m</span><span id="bearing"></span><span id="arrival"></span></div>
+    <div class="compass"><div id="ticks"></div><div class="aim"></div><div id="pin"></div></div>
+    <div id="advice"></div>
+  </div>
+  <div class="hud-tools">
+    <button id="switchShip" class="glass" title="选船 Esc"><i data-icon="ship"></i>换船</button>
+    <button id="storm" class="glass" title="调整风浪"><i data-icon="wave"></i><span id="stormLevel"></span></button>
+    <button id="camera" class="circle" aria-label="切换视角" title="切换视角 C"><i data-icon="lens"></i></button>
+    <button id="pauseGame" class="circle" aria-label="暂停" title="暂停 P"><i data-icon="pause"></i></button>
+  </div>
+  <div id="damage">
+    <svg viewBox="0 0 45 94" class="outline" aria-label="船体损坏位置">
+      <path id="bow" d="M8 25Q11 9 22.5 2Q34 9 37 25Z"/>
+      <path id="port" d="M7 29H16V67H7Z"/><path id="starboard" d="M29 29H38V67H29Z"/>
+      <path id="drive" d="M19 32H26V65H19Z"/><path id="stern" d="M7 71H38L35 82H10Z"/>
+      <path id="rudder" d="M18 85H27V92H18Z"/>
+    </svg>
+    <div><strong id="hp"></strong><div class="meter"><div id="condition"></div></div><small id="leak"></small><small id="damaged"></small></div>
+  </div>
+  <div id="velocity"><div class="gauge"><b id="speed"></b> <span>节</span></div>
+    <div id="speedBar" class="meter"><div id="thrust"></div><em id="ideal"></em></div>
+    <small id="targetSpeed"></small>
+  </div>
+  <div id="ballast"><div><i data-icon="anchor"></i><span id="energyTitle">压舱</span><kbd>空格</kbd></div><div class="meter"><div id="energy"></div></div></div>
+  <div class="controls" id="guide"></div>
+  <div id="event"></div>
+  <div id="pads">
+    <div><button data-key="4" aria-label="向左"><i data-icon="return"></i></button><button data-key="8" aria-label="向右"><i data-icon="right"></i></button></div>
+    <div><button data-key="16" id="anchorButton">压舱</button><button data-key="2" id="brake">减速</button><button data-key="1" id="engine">加速</button></div>
+  </div>
+</div>
+<div id="founder" class="full" hidden>
+  <div id="loss"></div><button id="skip" class="glass">跳过 <i data-icon="right"></i></button>
+</div>
+<div id="layer" class="full shade" hidden>
+  <section id="overlay" role="dialog" aria-modal="true" aria-labelledby="dialogHead">
+    <button class="flat close" id="closePanel" aria-label="关闭窗口"><i data-icon="close"></i></button>
+    <h2 id="dialogHead"></h2><div id="panel"></div>
+  </section>
+</div>
+<div id="result" class="full shade" hidden>
+  <section>
+    <div class="overline" id="ending"></div><h2 id="deathReason"></h2>
+    <div id="total"></div><p id="endFacts"></p>
+    <div id="learn"></div>
+    <form id="signature" autocomplete="off">
+      <div><input type="text" id="name" maxlength="24" placeholder="输入昵称，1–12 字" aria-label="排行榜昵称"><button id="submit" class="secondary" type="submit">提交成绩</button></div>
+      <small id="privacy"></small>
+    </form>
+    <p id="receipt" aria-live="polite" hidden></p>
+    <button class="primary action" id="retry"><i data-icon="restartIcon"></i> 再试一次</button>
+    <div class="twins"><button class="flat" id="again">重新选船</button><button class="flat" id="toMenu">返回首页</button></div>
+  </section>
+</div>
+<div id="toast" role="status" hidden></div>
+<img id="anvil" src="@@SKY@@" alt="" hidden>
+<script>/*JS*/</script>
+</body></html>

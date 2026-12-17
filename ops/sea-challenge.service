@@ -1,0 +1,35 @@
+[Unit]
+Description=Sea Challenge replay verification and leaderboards
+After=network.target
+
+[Service]
+Type=simple
+User=sea-challenge
+Group=sea-challenge
+WorkingDirectory=@@APP_DIR@@/current
+ExecStart=/usr/bin/node server.mjs
+Environment=PORT=18743
+Environment=DB_PATH=/srv/data/sea-challenge/records.sqlite
+Environment=TRUST_PROXY=1
+Environment=PUBLIC_ORIGIN=https://sc.pangruitao.com
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+ReadWritePaths=/srv/data/sea-challenge
+TasksMax=64
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

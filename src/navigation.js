@@ -1,0 +1,123 @@
+import {SHIPS} from './sim.js';
+export const el=id=>document.getElementById(id),set=(id,t)=>{const e=el(id);if(e.textContent!==t)e.textContent=t};
+export const ships=Object.keys(SHIPS),knots=1.943844;
+export function visible(id,show=true){el(id).hidden=!show}
+export function icon(name){return '<i data-icon="'+name+'"><svg aria-hidden="true"><use href="#'+name+'"></use></svg></i>'}
+export function time(ticks){
+  const hundredths=Math.floor(ticks*100/60),two=n=>String(n).padStart(2,'0');
+  return two(Math.floor(hundredths/6000))+':'+two(Math.floor(hundredths/100)%60)+'.'+two(hundredths%100);
+}
+export const seas=['微澜','轻浪','中浪','涌浪','大浪','狂浪','怒涛','风暴','滔天','深渊巨浪'];
+const paths={
+  kayak:'M3 21Q36 28 75 19Q68 31 44 30H26Q10 29 3 21M35 23 37 14l5 2 4 6M29 14 49 26M26 11l4 3M48 25l4 3M41 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  rib:'M7 19h49l11-4 7 2-4 7-14 5H15Z M26 19l1-7h12l5 7M10 21l-1-9H4v11l7 4M31 11V6M18 23h29',
+  speed:'M6 17l28 1 42-5-12 11-20 4H15Z M21 17l4-8h14l11 7M30 10l2 7M7 22h43M15 28l-8-3',
+  sail:'M8 24h62L54 30H18ZM38 22V2L17 21ZM43 7l1 14h18ZM13 22 38 2',
+  yacht:'M6 19l66-3-11 11-36 3-15-3ZM14 18l6-6 31-1 9 5M23 11l3-6h12l7 6M22 22h6m5 0h6m5 0h6M32 5V2'
+};
+export const descriptions={
+  kayak:['极高','点按前进，划完一桨后靠惯性滑行。单按左或右能原地划转，横着挨浪最容易翻。'],
+  rib:['高','轻巧灵敏，适合临近浪头修正方向。留意两侧浮筒，单侧破损会让船体倾斜。'],
+  speed:['中高','加速快，高速转向会侧滑。提前松油门，保持在橙色航速区间，别全速冲上浪尖。'],
+  sail:['中','按住前进张帆，减速收帆。正顶风时会失速，先斜航借风，再转向浪头。桅杆折断会失去动力。'],
+  yacht:['较低','船体坚固，惯性也更大。看见下一列浪的方向就开始转舵，别等倒数一秒才调头。']
+};
+const short=['独木筏','冲锋舟','快艇','帆船','游艇'];
+export function boatTabs(target,selected,click){
+  const box=el(target);
+  box.replaceChildren(...ships.map((id,n)=>{
+    const b=document.createElement('button');b.dataset.ship=id;b.title=SHIPS[id].name;b.setAttribute('aria-pressed',selected===id);
+    b.innerHTML='<svg aria-hidden="true" viewBox="0 0 80 34"><path d="'+paths[id]+'"/></svg>'+short[n];
+    b.onclick=()=>{highlight(target,id);click(id)};return b;
+  }));
+}
+export function highlight(target,id){
+  for(const b of el(target).children)b.setAttribute('aria-pressed',b.dataset.ship===id);
+}
+const labels={bow:'船首',port:'左舷',starboard:'右舷',stern:'船尾',rudder:'舵',drive:'发动机'};
+function label(id,key){return key==='drive'?(id==='kayak'?'船桨':id==='sail'?'桅杆':'发动机'):labels[key]}
+const notes={perfect:'完美穿浪',good:'稳住船首',stern:'船尾吃浪',beam:'横浪冲击',fast:'撞浪过快',slow:'航速过低',glancing:'斜向撞浪'};
+const warnings={
+  perfect:'这次正面过浪很稳。离开浪顶后，松开压舱，给下一列浪留足余量。',
+  good:'过浪后注意下一次来浪方向，早点转舵。船体进水会让转向越来越慢。',
+  stern:'浪从船尾追上来，容易打坏动力。下一次提前掉头，尽量用船首迎浪。',
+  beam:'侧舷正对浪头时最容易倾覆。让橙色三角移进中间的蓝色区域。',
+  fast:'全速冲上浪尖会损伤船首。提前松油门，让速度落回橙色区间。',
+  slow:'速度不够，船容易被推回浪谷。更早加速，等浪头逼近再压舱。',
+  glancing:'入浪时还有偏角。把上方橙色三角对准中线，倒数最后一秒再压舱。'
+};
+export function lesson(s){
+  const e=s.event;
+  if(!e)return descriptions[s.id][1];
+  if(s.parts.drive<=0&&['good','perfect','slow'].includes(e.quality))return label(s.id,'drive')+'已经损毁。避开横浪和船尾受冲，尽早保护动力部件。';
+  return warnings[e.quality]||descriptions[s.id][1];
+}
+const clamp=(x,l=0,h=1)=>Math.max(l,Math.min(h,x));
+const color=p=>p<.02?'#ff654d':p<.36?'#ff9563':p<.72?'#f4cb81':'#9ce4e7';
+const pc=n=>Math.round(100*n)+'%';
+function scale(id,p){el(id).style.transform='scaleX('+clamp(p)+')'}
+let shown=-1;
+export function conditionReport(s){
+  const entries=Object.entries(s.parts).map(([k,v])=>{
+    const name=label(s.id,k),value=v<=0?'断裂':Math.max(1,Math.round(100*v))+'%';
+    return '<div><span>'+name+'</span><b style="color:'+color(v)+'">'+value+'</b></div>';
+  });
+  let effect=s.parts.drive<=0?'动力中断，只能靠惯性和海流漂移。':s.parts.rudder<=0?'舵已断裂，转向能力大幅下降。':
+    ['bow','stern','port','starboard'].some(k=>s.parts[k]<=0)?'破口持续进水，船体正在下沉。':'';
+  return '<div class="parts">'+entries.join('')+'</div>'+(effect?'<p class="warn">'+effect+'</p>':'');
+}
+export function configureHud(s){
+  shown=-1;
+  const paddle=s.id==='kayak',canvas=s.id==='sail';
+  set('modeName',s.level?'体验':'挑战');
+  set('shipName',SHIPS[s.id].name);
+  visible('switchShip',!!s.level);visible('storm',!!s.level);
+  set('brake',canvas?'收帆':paddle?'倒划':'减速');set('engine',canvas?'张帆':paddle?'划桨':'加速');
+  set('guide','W / S '+(canvas?'张帆收帆':paddle?'前划倒划':'加减速')+'　 A / D 转向　 C 视角　 Esc '+(s.level?'选船':'暂停'));
+  el('event').style.opacity=0;
+  hud(s);
+}
+export function hud(s){
+  const hull=SHIPS[s.id],v=s.speed*knots,opt=s.optimal*knots,e=s.event;
+  const err=Math.atan2(Math.sin(s.waveHeading-s.heading),Math.cos(s.waveHeading-s.heading))*180/Math.PI;
+  const aim=Math.abs(err)<=14,fast=v>opt*1.24,slow=v<opt*.76;
+  const urgent=s.eta<=1.36;
+  set('clock',time(s.tick));set('height',s.waveHeight.toFixed(s.waveHeight<10?1:0));
+  set('bearing',aim?'正迎浪':(err<0?'左转 ':'右转 ')+Math.abs(Math.round(err))+'°');
+  el('bearing').className=aim?'good':'warn';
+  set('arrival',s.eta.toFixed(1)+' s');el('arrival').className=urgent?'warn':'';
+  el('pin').style.left=pc(clamp(.5+err/160,.015,.985));
+  const luffing=s.id==='sail'&&Math.cos(s.windHeading-s.heading)>.942;
+  const spent=s.energy<.14||s._spent;
+  let tip=!aim?'向'+(err<0?'左':'右')+'转，让船首迎浪':fast?'减速，别冲过浪尖':slow?(s.id==='kayak'?'划桨加速':s.id==='sail'?'张帆提速':'加速迎浪'):'航向稳定，保持航速';
+  if(luffing&&!urgent)tip='逆风失速，斜向借风';
+  if(s.parts.drive<=0)tip=label(s.id,'drive')+'损毁，失去动力';
+  if(urgent)tip=s.brace>.36?'压舱中，保持迎浪':spent?'松开压舱，恢复余量':'现在压舱'+(innerWidth>780&&!matchMedia('(pointer:coarse)').matches?' · 按住空格':'');
+  if(s.capsizing)tip='船体失稳';
+  set('advice',tip);el('advice').className=urgent?'warn':aim&&!fast&&!slow?'good':'';
+  set('hp','船体 '+pc(s.health));set('leak','进水 '+pc(s.flood));
+  el('condition').style.background=color(s.health);scale('condition',s.health);
+  const gone=[];
+  for(const k of Object.keys(labels)){
+    el(k).style.fill=color(s.parts[k]);
+    if(s.parts[k]<=0)gone.push(label(s.id,k));
+  }
+  set('damaged',gone.length?(gone.length>2?gone.length+' 处损毁':gone.join('、')+'损毁'):'');
+  set('speed',v.toFixed(1));set('targetSpeed','建议 '+(opt*.76).toFixed(1)+'–'+(opt*1.24).toFixed(1)+' 节');
+  el('speed').className=fast?'warn':slow?'':'good';
+  scale('thrust',Math.abs(s.speed)/hull.maxSpeed);
+  el('ideal').style.left=pc(s.optimal*.76/hull.maxSpeed);el('ideal').style.width=pc(s.optimal*.48/hull.maxSpeed);
+  scale('energy',s.energy);set('energyTitle',s.brace>.2?'压舱中':spent?'恢复中':'压舱');
+  el('ballast').classList.toggle('active',s.brace>.2);
+  if(s.level)set('stormLevel','风浪 '+s.level);
+  if(e){
+    if(shown!==e.tick){
+      shown=e.tick;
+      const lost=e.broken.map(k=>label(s.id,k));
+      set('event',lost.length?lost.join('、')+'断裂':(notes[e.quality]||'穿浪')+(e.braced?' · 已压舱':''));
+      el('event').className=lost.length?'risk':e.quality==='perfect'?'good':'';
+    }
+    el('event').style.opacity=s.tick-e.tick<92?'1':'0';
+  }
+  el('hit').style.opacity=clamp(s.hit*.46+Math.max(0,.26-s.health)*.75);
+}
