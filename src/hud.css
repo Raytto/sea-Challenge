@@ -203,3 +203,22 @@ kbd{font:12px var(--num);border:1px solid #eee9;border-radius:3px;min-width:20px
  .free-tools button{font-size:10px;padding:6px}
 }
 @media(max-width:370px){.free-tools{left:7px;gap:3px}.free-tools button{padding-inline:5px}}
+/* In narrow portrait layouts reserve the full bottom row for the two
+   gauges. The winches stay above both gauges, including a new damage line. */
+@media(max-width:590px){
+ #winches{margin-bottom:67px}
+ #winches button{min-height:40px;width:clamp(57px,16vw,72px)}
+ #wind{min-width:72px}
+ #hud #damaged{font-size:9px}
+}
+@media(max-width:385px){
+ .free-tools{gap:3px}
+ #damage .outline{height:36px;width:16px}
+ #damage>div{width:80px}
+}
+@media(max-width:345px){
+ #velocity{width:84px}
+ #damage .outline{display:none}
+ #hud #specific{font-size:8px}
+ #pads>div{gap:5px}
+}
