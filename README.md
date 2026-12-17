@@ -67,4 +67,4 @@ npm start
 - `src/game.js`、`navigation.js`、`instruments.js`、`leader.js` 和 `sound.js` 负责航程、仪表、榜单和声音。
 - `src/replay.js` 只在内存中保留结尾回放，`src/controller.js` 和 `src/pad-menu.js` 处理手柄输入、菜单和昵称键盘。
 - `server.mjs`、`server/` 提供同源 API 和独立重放线程。`tests/` 检查物理、损坏、建模、计时、榜单和独立构建。
-- `art/` 内为本作生成的风暴主视觉和云层纹理。渲染使用 Three.js，构建工具为 esbuild。单文件内保留 Three.js 许可声明。
+- `art/` 内为本作生成的风暴主视觉和云层纹理。线上版使用同尺寸 AVIF，离线版使用 WebP。页面先绘制标题和罗盘，再按收到的资源切换下载阶段，下载完毕后显示初始化进度。渲染使用 Three.js，构建工具为 esbuild。单文件内保留 Three.js 许可声明。

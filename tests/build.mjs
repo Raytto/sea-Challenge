@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
 import {generate} from '../build.mjs';
 import {time} from '../src/navigation.js';
 import {validateName} from '../src/leader.js';
@@ -24,6 +25,22 @@ test('Hosted bundle uses the same simulation as the verifier',async()=>{
   assert.ok(html.includes('<meta name="sc-simulation" content="'+fingerprint+'">'));
   assert.match(html,/\/api\//);
   assert.doesNotMatch(html,/window\.testSea|localStorage|serviceWorker\.register/);
+});
+test('The splash is available before any large image or script on slow links',async()=>{
+  const html=await generate(true);
+  const first=html.indexOf('<img id="cover"');
+  const sky=html.indexOf('<img id="anvil"');
+  const bundle=html.indexOf('<script>');
+  assert.ok(first>0&&first<sky&&sky<bundle);
+  const early=html.slice(0,first);
+  assert.match(early,/<h1>深海挑战<\/h1>/);
+  assert.match(early,/id="loadBar"/);
+  assert.match(early,/载入风暴画面/);
+  assert.match(early,/载入航行系统/);
+  assert.ok(gzipSync(early).length<14*1024);
+  assert.ok(gzipSync(html).length<460*1024);
+  assert.equal((html.match(/data:image\/avif;base64,/g)||[]).length,2);
+  assert.equal((html.match(/<script>/g)||[]).length,1);
 });
 test('Every button, SVG, label and overlay has an unambiguous ID',()=>{
   const html=readFileSync(new URL('../src/index.html',import.meta.url),'utf8');

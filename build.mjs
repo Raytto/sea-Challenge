@@ -8,9 +8,12 @@ import {fileURLToPath} from 'node:url';
 const base=fileURLToPath(new URL('./',import.meta.url));
 const read=p=>readFileSync(resolve(base,p),'utf8');
 const sha=data=>createHash('sha256').update(data).digest('hex');
-const asData=p=>'data:image/webp;base64,'+readFileSync(resolve(base,p)).toString('base64');
 
 export async function generate(online=false,qa=false){
+  // The hosted artwork is encoded at the original resolution in AVIF. Retain
+  // WebP for standalone WebViews, which may not have the AV1 decoder.
+  const format=online?'avif':'webp';
+  const art=name=>'data:image/'+format+';base64,'+readFileSync(resolve(base,'art',name+'.'+format)).toString('base64');
   const out=await build({
     entryPoints:[resolve(base,'src/game.js')],bundle:true,write:false,platform:'browser',format:'iife',
     target:'es2022',minify:true,legalComments:'inline',charset:'utf8',
@@ -20,7 +23,7 @@ export async function generate(online=false,qa=false){
   const js=out.outputFiles[0].text.replace(/<\/script/ig,'<\\/script');
   const license='/* '+read('node_modules/three/LICENSE').trim()+' */\n';
   const html=read('src/index.html').replace('/*CSS*/',()=>css.code)
-    .replace('@@COVER@@',asData('art/squall.webp')).replace('@@SKY@@',asData('art/anvil.webp'))
+    .replace('@@COVER@@',art('squall')).replace('@@SKY@@',art('anvil'))
     .replace('/*JS*/',()=>license+js).replace('<meta name="theme-color"', '<meta name="sc-simulation" content="'+['sim','galleon','encounters','catalog'].map(n=>sha(read('src/'+n+'.js')).slice(0,16)).join('-')+'">\n<meta name="theme-color"');
   if(!online&&Buffer.byteLength(html)>5*1024*1024)throw Error('Offline artifact exceeds 5 MiB');
   if(!qa&&html.includes('window.testSea'))throw Error('QA bridge in production build');

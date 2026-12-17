@@ -33,7 +33,30 @@ h1{font-family:var(--cn);font-size:clamp(49px,6.8vw,120px);font-weight:900;line-
 #loadBar{background:var(--fire);width:3%;height:100%;transition:width .22s ease-out;box-shadow:0 1px 12px #ffc167ba}
 .load-info{display:flex;justify-content:space-between;font:14px var(--cn);letter-spacing:.16em;margin-top:14px;color:#d4e4ed}
 #percent{font-family:var(--num)}
+.load-info{text-shadow:0 1px 3px #00101b,0 2px 10px #00101b}
 #loadRetry{margin:14px 0;border-bottom:1px solid}
+/* The parser reaches the title before the inline images or the game script.
+   Arrival of the two complete img tags advances the download phase. The first
+   measured engine update takes over after the bundle has been received. */
+#splash{z-index:1;--phase:"载入风暴画面";--step:"1 / 3"}
+body[data-view=load]:has(#cover) #splash{--phase:"载入云层与海面";--step:"2 / 3"}
+body[data-view=load]:has(#anvil) #splash{--phase:"载入航行系统";--step:"3 / 3"}
+#splash:has(#loadBar:not([style])) .load-info span{display:none}
+#splash:has(#loadBar:not([style])) .load-info:before{content:var(--phase)}
+#splash:has(#loadBar:not([style])) .load-info:after{content:var(--step);font-family:var(--num)}
+#loadBar:not([style]){width:25%;animation:soundings 1.75s ease-in-out infinite alternate}
+@keyframes soundings{to{transform:translateX(300%)}}
+#painting:not(:has(#cover)){
+ background:radial-gradient(ellipse at 72% 50%,#1b5060,#0c2a38 32%,#06131c 78%);
+}
+.bearing{position:absolute;left:72%;top:50%;transform:translate(-50%,-50%);color:#8ee0e196;width:min(39vw,68vh)}
+.bearing svg{display:block;width:100%}
+.bearing:before{content:"";position:absolute;inset:5%;border-radius:50%;background:conic-gradient(transparent 0 281deg,#81dbea1c 336deg,#77d9e84d 359deg,#8ae6f1b3 360deg);animation:bearing 5s linear infinite}
+@keyframes bearing{to{transform:rotate(360deg)}}
+#painting:has(#cover) .bearing{display:none}
+#painting img{animation:emerge .55s ease-out}
+@media(max-aspect-ratio:1/1){.bearing{left:75%;top:19%;width:min(50vw,34vh)}}
+@media(prefers-reduced-motion:reduce){.bearing:before{animation:none}}
 .choices{display:grid;max-width:min(100%,390px);gap:14px;animation:enter .41s .04s both}
 .mode{min-height:clamp(75px,10.4vh,100px);padding:16px 24px 16px 21px;gap:18px;text-align:left;border-radius:5px}
 .mode span{flex:1}
